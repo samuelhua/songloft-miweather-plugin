@@ -3,11 +3,11 @@ import { getGlobalProps, invokeHost, onPush } from "@songloft/lynx-plugin-sdk";
 import { resolveConfirm, state } from "./store";
 export type AppPage = "main" | "settings" | "player";
 export const navigation = reactive({
-  page: "main" as AppPage,
+  page: "settings" as AppPage,
   hostVisible: true,
   pageHistory: [] as AppPage[],
   playerPage: 0,
-  settingsCategory: "",
+  settingsCategory: "device",
   playerPopup: "",
   playerPopupAnchor: "",
   editorOpen: false,
@@ -24,7 +24,7 @@ export function openPage(page: AppPage) {
 }
 export function closePage() {
   navigation.playerPopup = "";
-  navigation.page = navigation.pageHistory.pop() || "main";
+  navigation.page = navigation.pageHistory.pop() || "settings";
 }
 export function canGoBack() {
   return (
@@ -34,7 +34,7 @@ export function canGoBack() {
     !!navigation.playerPopup ||
     navigation.editorOpen ||
     !!navigation.settingsCategory ||
-    navigation.page !== "main"
+    navigation.page !== "settings"
   );
 }
 export function consumeBack() {
@@ -43,11 +43,12 @@ export function consumeBack() {
   else if (navigation.devicePickerOpen) navigation.devicePickerOpen = false;
   else if (navigation.playerPopup) navigation.playerPopup = "";
   else if (navigation.editorOpen) navigation.editorOpen = false;
-  else if (navigation.settingsCategory) {
+  else if (navigation.page !== "settings") {
     navigation.settingsCategory = "";
-    if (navigation.page === "settings" && navigation.wideLayout) closePage();
-  } else if (navigation.page !== "main") closePage();
-  else return false;
+    closePage();
+  } else if (navigation.settingsCategory) {
+    navigation.settingsCategory = "";
+  } else return false;
   return true;
 }
 export function installHostBack() {

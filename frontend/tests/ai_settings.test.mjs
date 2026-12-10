@@ -226,52 +226,6 @@ test("failed save prevents model and analysis requests and reports errors", asyn
   assert.equal(h.loading.value, false);
   assert.equal(h.testResult.value, "保存失败");
 });
-test("all AI configuration has one settings entry; voice page retains the shortcut and search", () => {
-  const root = fs.readFileSync(
-    new URL("../src/App.tsx", import.meta.url),
-    "utf8",
-  );
-  const page = fs.readFileSync(
-    new URL("../src/views/settings/AISettings.tsx", import.meta.url),
-    "utf8",
-  );
-  const voice = fs.readFileSync(
-    new URL("../src/views/settings/VoiceSettings.tsx", import.meta.url),
-    "utf8",
-  );
-  const ast = ts.createSourceFile(
-    "App.tsx",
-    root,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  );
-  const declarations = ast.statements
-    .filter(ts.isVariableStatement)
-    .flatMap((statement) => [...statement.declarationList.declarations]);
-  const categories = declarations
-    .find((declaration) => declaration.name.getText(ast) === "categories")
-    .initializer.elements.map((element) =>
-      Object.fromEntries(
-        element.properties.map((property) => [
-          property.name.getText(ast),
-          property.initializer.text,
-        ]),
-      ),
-    );
-  assert.deepEqual(
-    categories
-      .filter((category) => category.id === "ai")
-      .map((category) => category.title),
-    ["AI 设置"],
-  );
-  assert.doesNotMatch(root, /id: 'chat',/);
-  assert.match(page, /<AIModelSettings/);
-  assert.match(page, /<ChatSettings/);
-  assert.doesNotMatch(voice, /\/voice-commands\/models|AI_PRESET_PROVIDERS/);
-  assert.match(voice, /打开 AI 设置/);
-  assert.match(voice, /external_search_playlist_id/);
-});
 test("analysis result is ignored after changing the model during the request", async () => {
   const wait = deferred(),
     h = harness({ post: () => wait.promise });

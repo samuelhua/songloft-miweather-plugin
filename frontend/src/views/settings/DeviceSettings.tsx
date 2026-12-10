@@ -713,217 +713,36 @@ export default function DeviceSettings(props: any) {
       <SectionCard
         title="添加账号"
         icon="person_add"
-        description="支持扫码、账号密码和手动 Token 三种登录方式。"
+        description="天气播报需要在本插件内登录一次小爱账号，使用米家 App 扫码即可。"
       >
-        <NativeView className="tab-strip">
-          <NativeView
-            className={classes({ active: vm.authTab === "qrcode" })}
-            bindtap={($event: any) => {
-              vm.authTab = "qrcode";
-            }}
-            button
-          >
-            <text>扫码登录</text>
-          </NativeView>
-          <NativeView
-            className={classes({ active: vm.authTab === "password" })}
-            bindtap={($event: any) => {
-              vm.authTab = "password";
-            }}
-            button
-          >
-            <text>账号密码</text>
-          </NativeView>
-          <NativeView
-            className={classes({ active: vm.authTab === "token" })}
-            bindtap={($event: any) => {
-              vm.authTab = "token";
-            }}
-            button
-          >
-            <text>手动 Token</text>
-          </NativeView>
-        </NativeView>
         <NativeView className="form-body">
-          {vm.authTab === "qrcode" ? (
-            <>
-              <NativeView className="field-help">
-                <text>使用米家 App 扫描二维码，扫码成功后会自动创建账号。</text>
-              </NativeView>
-              <SlButton
-                variant="filled"
-                block
-                label="获取二维码"
-                icon="qr_code_2"
-                disabled={vm.qrBusy}
-                onClick={($event: any) => {
-                  void vm.startQr($event);
-                }}
-              ></SlButton>
-              {vm.qrUrl ? (
-                <NativeView className="qr-box">
-                  <image src={vm.qrUrl}></image>
-                  <NativeView>
-                    <text>{displayText(vm.qrStatus)}</text>
-                  </NativeView>
-                </NativeView>
-              ) : vm.qrStatus ? (
-                <NativeView className="field-help">
+          <>
+            <NativeView className="field-help">
+              <text>使用米家 App 扫描二维码，扫码成功后会自动创建账号。</text>
+            </NativeView>
+            <SlButton
+              variant="filled"
+              block
+              label="获取二维码"
+              icon="qr_code_2"
+              disabled={vm.qrBusy}
+              onClick={($event: any) => {
+                void vm.startQr($event);
+              }}
+            ></SlButton>
+            {vm.qrUrl ? (
+              <NativeView className="qr-box">
+                <image src={vm.qrUrl}></image>
+                <NativeView>
                   <text>{displayText(vm.qrStatus)}</text>
                 </NativeView>
-              ) : null}
-            </>
-          ) : vm.authTab === "password" ? (
-            <>
-              <NativeView className="field">
-                <NativeView className="field-label">
-                  <text>用户名</text>
-                </NativeView>
-                <SlInput
-                  modelValue={vm.username}
-                  onUpdateModelValue={($event: any) => {
-                    vm.username = $event;
-                  }}
-                  placeholder="手机号或邮箱"
-                  aria-label="用户名"
-                ></SlInput>
               </NativeView>
-              <NativeView className="field">
-                <NativeView className="field-label">
-                  <text>密码</text>
-                </NativeView>
-                <SlInput
-                  modelValue={vm.password}
-                  onUpdateModelValue={($event: any) => {
-                    vm.password = $event;
-                  }}
-                  type="password"
-                  placeholder="密码"
-                  aria-label="密码"
-                  onSubmit={($event: any) => {
-                    void vm.submitPassword($event);
-                  }}
-                ></SlInput>
-              </NativeView>
-              <SlButton
-                variant="filled"
-                block
-                label="登录并添加"
-                icon="login"
-                disabled={vm.loginBusy}
-                onClick={($event: any) => {
-                  void vm.submitPassword($event);
-                }}
-              ></SlButton>
-              {vm.loginMessage ? (
-                <NativeView className="field-help">
-                  <text>{displayText(vm.loginMessage)}</text>
-                </NativeView>
-              ) : null}
-              {vm.loginMessage.includes("验证码") ? (
-                <NativeView className="sub-panel">
-                  {vm.captchaImage ? (
-                    <image
-                      src={"data:image/png;base64," + vm.captchaImage}
-                      className="captcha-img"
-                    ></image>
-                  ) : null}
-                  <SlInput
-                    modelValue={vm.captcha}
-                    onUpdateModelValue={($event: any) => {
-                      vm.captcha = $event;
-                    }}
-                    placeholder="输入图形验证码"
-                    aria-label="验证码"
-                  ></SlInput>
-                  <SlButton
-                    variant="filled"
-                    label="提交验证码"
-                    onClick={($event: any) => {
-                      void vm.submitCaptcha($event);
-                    }}
-                  ></SlButton>
-                </NativeView>
-              ) : null}
-              {vm.verifyUrl || vm.loginMessage.includes("二次") ? (
-                <NativeView className="sub-panel">
-                  <SlButton
-                    variant="outlined"
-                    label="打开验证页面"
-                    icon="open_in_new"
-                    onClick={($event: any) => {
-                      void vm.openVerifyPage($event);
-                    }}
-                  ></SlButton>
-                  <NativeView
-                    className="inline-fields"
-                    style={styleObject("margin-top:8px")}
-                  >
-                    <SlInput
-                      modelValue={vm.verifyCode}
-                      onUpdateModelValue={($event: any) => {
-                        vm.verifyCode = $event;
-                      }}
-                      placeholder="验证码"
-                      aria-label="二次验证码"
-                    ></SlInput>
-                    <SlButton
-                      variant="filled"
-                      label="提交"
-                      onClick={($event: any) => {
-                        void vm.submitVerify($event);
-                      }}
-                    ></SlButton>
-                  </NativeView>
-                </NativeView>
-              ) : null}
-            </>
-          ) : (
-            <>
+            ) : vm.qrStatus ? (
               <NativeView className="field-help">
-                <text>
-                  从浏览器 Cookie 中获取 userId 和 passToken。凭据只发送给 MIoT
-                  插件，不会显示在日志中。
-                </text>
+                <text>{displayText(vm.qrStatus)}</text>
               </NativeView>
-              <NativeView className="field">
-                <NativeView className="field-label">
-                  <text>User ID</text>
-                </NativeView>
-                <SlInput
-                  modelValue={vm.tokenUserId}
-                  onUpdateModelValue={($event: any) => {
-                    vm.tokenUserId = $event;
-                  }}
-                  placeholder="Cookie 中的 userId"
-                  aria-label="User ID"
-                ></SlInput>
-              </NativeView>
-              <NativeView className="field">
-                <NativeView className="field-label">
-                  <text>Pass Token</text>
-                </NativeView>
-                <SlInput
-                  modelValue={vm.passToken}
-                  onUpdateModelValue={($event: any) => {
-                    vm.passToken = $event;
-                  }}
-                  type="password"
-                  placeholder="Cookie 中的 passToken"
-                  aria-label="Pass Token"
-                ></SlInput>
-              </NativeView>
-              <SlButton
-                variant="filled"
-                block
-                label="添加账号"
-                icon="key"
-                onClick={($event: any) => {
-                  void vm.addToken($event);
-                }}
-              ></SlButton>
-            </>
-          )}
+            ) : null}
+          </>
         </NativeView>
       </SectionCard>
       <SectionCard title="已登录账号" icon="group">

@@ -73,7 +73,7 @@ test("back closes topmost layers before settings categories and pages", () => {
   h.consumeBack();
   assert.equal(h.navigation.settingsCategory, "");
   h.consumeBack();
-  assert.equal(h.navigation.page, "main");
+  assert.equal(h.navigation.page, "settings");
   assert.equal(h.consumeBack(), false);
 });
 test("wide settings back closes the page together with the active category", () => {
@@ -83,7 +83,7 @@ test("wide settings back closes the page together with the active category", () 
   h.navigation.settingsCategory = "device";
   assert.equal(h.consumeBack(), true);
   assert.equal(h.navigation.settingsCategory, "");
-  assert.equal(h.navigation.page, "main");
+  assert.equal(h.navigation.page, "settings");
   assert.equal(h.consumeBack(), false);
 });
 test("host sessions correlate replies and cleanup removes subscriptions", () => {
@@ -94,7 +94,7 @@ test("host sessions correlate replies and cleanup removes subscriptions", () => 
   h.push({ type: "songloft-back-request", session: "stale", id: 1 });
   assert.equal(h.navigation.page, "player");
   h.push({ type: "songloft-back-request", session: "session", id: 2 });
-  assert.equal(h.navigation.page, "main");
+  assert.equal(h.navigation.page, "settings");
   const result = h.calls.find((call) => call.method === "navigationResult");
   assert.deepEqual(result.params, {
     session: "session",

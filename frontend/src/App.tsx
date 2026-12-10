@@ -41,11 +41,6 @@ import {
   VolumeControl,
 } from "./ui/native";
 import DeviceSettings from "./views/settings/DeviceSettings";
-import PlaybackSettings from "./views/settings/PlaybackSettings";
-import VoiceSettings from "./views/settings/VoiceSettings";
-import AISettings from "./views/settings/AISettings";
-import ScheduleSettings from "./views/settings/ScheduleSettings";
-import ToolboxSettings from "./views/settings/ToolboxSettings";
 import WeatherSettings from "./views/settings/WeatherSettings";
 import SleepTimerPanel from "./views/SleepTimerPanel";
 import { Overlay } from "./ui/Overlay";
@@ -68,43 +63,8 @@ const categories = [
     id: "device",
     icon: "speaker_group",
     title: "设备",
-    description: "服务器、账号和设备分组",
+    description: "服务器和账号设备",
     component: DeviceSettings,
-  },
-  {
-    id: "playback",
-    icon: "music_note",
-    title: "播放",
-    description: "格式、音量和触屏显示",
-    component: PlaybackSettings,
-  },
-  {
-    id: "voice",
-    icon: "record_voice_over",
-    title: "语音",
-    description: "监听、口令和搜索",
-    component: VoiceSettings,
-  },
-  {
-    id: "ai",
-    icon: "auto_awesome",
-    title: "AI 设置",
-    description: "模型连接、口令分析、对话与记忆",
-    component: AISettings,
-  },
-  {
-    id: "schedule",
-    icon: "schedule",
-    title: "定时",
-    description: "调度规则和执行日志",
-    component: ScheduleSettings,
-  },
-  {
-    id: "toolbox",
-    icon: "construction",
-    title: "工具箱",
-    description: "URL、TTS 和操作结果",
-    component: ToolboxSettings,
   },
   {
     id: "weather",
@@ -128,11 +88,7 @@ const target = () => ({
   account_id: state.currentAccountId,
   device_id: state.currentDeviceId,
 });
-const categoryGroups = [
-  categories.slice(0, 2),
-  categories.slice(2, 4),
-  categories.slice(4),
-];
+const categoryGroups = [categories];
 
 function duration(seconds = 0) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -2270,17 +2226,15 @@ export function App() {
       >
         <Viewport.Provider value={viewport}>
           <view id="miot-main-content" className="main-shell" flatten={false}>
-            <SongList />
+            {navigation.page !== "settings" && <SongList />}
           </view>
-          {navigation.page === "settings" && (
-            <view
-              id="miot-settings-content"
-              className="settings-shell"
-              flatten={false}
-            >
-              <Settings />
-            </view>
-          )}
+          <view
+            id="miot-settings-content"
+            className="settings-shell"
+            flatten={false}
+          >
+            <Settings />
+          </view>
           {((store.currentDevice.value &&
             (state.player.current_song || width >= 600)) ||
             navigation.page === "player") && (
