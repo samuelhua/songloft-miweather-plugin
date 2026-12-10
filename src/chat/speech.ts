@@ -85,7 +85,7 @@ export class SpeechService {
           if (idle >= 2) { exitReason = 'completed'; break; }
         }
       }
-      songloft.log.info(`[WeatherResume] speak_seg=${seg} len=${text.length} ms=${Date.now() - started} idle=${idle} lastStatus=${lastStatus} reason=${exitReason}`);
+      songloft.log.info(`[WeatherResume] speak_seg=${seg} len=${text.length} ms=${Date.now() - started} protection=${protection} observedPlaying=${observedPlaying} idle=${idle} lastStatus=${lastStatus} reason=${exitReason}`);
       if (exitReason !== 'completed')
         return exitReason;
     }

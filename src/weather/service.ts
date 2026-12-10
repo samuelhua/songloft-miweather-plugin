@@ -348,6 +348,7 @@ export class WeatherService {
     if (!this.matches(text)) return false;
 
     let reply: string;
+    const queryStartedAt = Date.now();
     try {
       const airTarget = classifyAir(text);
       if (airTarget) {
@@ -367,6 +368,7 @@ export class WeatherService {
       songloft.log.warn(`[Weather] query_failed=${String(error)}`);
       return false;
     }
+    songloft.log.info(`[WeatherResume] query_done_ms=${Date.now() - queryStartedAt}`);
     if (!current()) return false;
 
     // 与 AI 对话同一套播报闭环：预留交互凭证 → 打断当前回答 → 分段 TTS → 恢复音乐。
