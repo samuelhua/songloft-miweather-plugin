@@ -53,6 +53,7 @@ const {
   locationKind,
   classifyAir,
   isMinuteQuery,
+  extractLocationQuery,
 } = module.exports;
 
 const SAMPLE_CFG = {
@@ -193,11 +194,24 @@ test('resolveCoords: 经纬度按旧约定翻转成纬度,经度', async () => {
   assert.deepEqual(r, { lat: '31.80', lon: '121.66', cityName: '' });
 });
 
-test('lookupCityByText: 命中城市返回坐标，未命中返回 null', async () => {
+test('extractLocationQuery: 剥离天气/时间/语气词，抽出城市候选', () => {
+  assert.equal(extractLocationQuery('上海天气怎么样'), '上海');
+  assert.equal(extractLocationQuery('北京天气怎么样'), '北京');
+  assert.equal(extractLocationQuery('今天上海下雨吗'), '上海');
+  // 问句未提到地点：剥离后为空，返回 null（走配置默认城市，不调 GeoAPI）
+  assert.equal(extractLocationQuery('今天天气如何'), null);
+  assert.equal(extractLocationQuery('明天下雨吗'), null);
+  assert.equal(extractLocationQuery('现在几度'), null);
+});
+
+test('lookupCityByText: 命中城市返回坐标；无地点问句不调 GeoAPI', async () => {
   const svc = new WeatherService({}, {}, {});
   geoBehavior = 'hit';
   const hit = await svc.lookupCityByText(SAMPLE_CFG, '上海天气怎么样');
   assert.deepEqual(hit, { id: '101190507', name: '启东', lat: '31.81', lon: '121.66' });
+  // GeoAPI 处于 hit 状态仍返回 null，证明无地点问句根本没发起查询
+  const noPlace = await svc.lookupCityByText(SAMPLE_CFG, '今天天气如何');
+  assert.equal(noPlace, null);
   geoBehavior = 'miss';
   const miss = await svc.lookupCityByText(SAMPLE_CFG, '今天天气如何');
   assert.equal(miss, null);

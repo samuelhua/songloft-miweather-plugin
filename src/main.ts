@@ -297,16 +297,19 @@ async function onInit(): Promise<void> {
     voiceDispatcher.submit(msg);
   });
 
-  // 根据配置启动后台服务
+  // 根据配置启动后台服务。
+  // 天气插件是纯语音播报插件：打开「启用语音天气」(weather.enabled) 即视为需要
+  // 监听音箱对话，联动启动对话监控与语音命令引擎，避免隐藏开关未打开导致收不到消息。
+  const weatherActive = pluginConfig.weather?.enabled === true;
   if (pluginConfig.scheduled_tasks_enabled) {
     scheduler.start();
   }
-  if (pluginConfig.conversation_monitor_enabled) {
+  if (pluginConfig.conversation_monitor_enabled || weatherActive) {
     conversationMonitor.start().catch((e) => {
       songloft.log.error('conversationMonitor.start failed: ' + String(e));
     });
   }
-  if (pluginConfig.voice_command_enabled) {
+  if (pluginConfig.voice_command_enabled || weatherActive) {
     voiceEngine.setEnabled(true);
   }
 

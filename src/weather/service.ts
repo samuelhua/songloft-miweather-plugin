@@ -88,6 +88,30 @@ interface GeoResponse {
 const WEATHER_PATTERN =
   /(天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|雾霾|空气|空气质量|污染|aqi|AQI|天气怎么样|天气如何)/;
 
+/** 问句中需要剥离的时间、天气意图、疑问语气词，剩余片段作为城市候选。 */
+const LOCATION_STRIP: RegExp[] = [
+  // 时间 / 时段
+  /今天|明天|明日|后天|大后天|今晚|今夜|下午|晚上|白天|未来|接下来|最近|这几天|几天|一周|三天|什么时候|啥时候|哪天|哪一天|何时|现在|马上|立刻|一会儿|一会|几分钟|五分钟|半小时|短时/g,
+  // 天气意图与疑问
+  /天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|空气|空气质量|污染|aqi|怎么样|如何|会不会|多少/gi,
+  // 语气助词 / 连接词
+  /吗|呢|啊|呀|吧|的|了|是|在|有|和|跟|与|请问|一下/g,
+];
+
+/**
+ * 从语音问句里剥离天气意图、时间与语气词，抽出城市候选片段。
+ * 剥离后为空或过短（问句未提到地点）返回 null，交由配置默认城市兜底，
+ * 不再把整句问句当城市名请求 GeoAPI（历史 400 No Such Location 的根因）。
+ */
+export function extractLocationQuery(text: string): string | null {
+  let t = (text || '').trim();
+  if (!t) return null;
+  for (const re of LOCATION_STRIP) t = t.replace(re, '');
+  t = t.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '').trim();
+  if (t.length < 2) return null;
+  return t;
+}
+
 /** 预报目标时段；null 表示实况查询。 */
 type ForecastTarget = 'today' | 'tomorrow' | 'dayAfter' | 'multi' | 'rainWhen';
 
@@ -451,14 +475,14 @@ export class WeatherService {
   }
 
   /**
-   * 用 GeoAPI 从整句语音里模糊识别城市；识别不到（400 No Such Location 或空结果）
-   * 返回 null，交由配置默认城市兜底。
+   * 从语音问句里提取城市候选并经 GeoAPI 识别；问句未提到地点（剥离后为空）
+   * 或识别不到（400 No Such Location / 空结果）返回 null，交由配置默认城市兜底。
    */
   private async lookupCityByText(
     cfg: WeatherConfig,
     text: string,
   ): Promise<GeoLocation | null> {
-    const query = (text || '').trim();
+    const query = extractLocationQuery(text);
     if (!query) return null;
     try {
       return await this.lookupGeo(cfg, query);
