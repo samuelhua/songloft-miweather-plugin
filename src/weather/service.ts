@@ -6,7 +6,7 @@
 
 import type { ConfigManager } from '../config/manager';
 import type { PlaybackCoordinator, InteractionToken } from '../playback/coordinator';
-import type { SpeechService } from '../chat/speech';
+import type { SpeechService, SpeechResult } from '../chat/speech';
 import { fetchJSON } from '../utils/http';
 import type { WeatherConfig } from '../types';
 
@@ -371,19 +371,26 @@ export class WeatherService {
 
     // 与 AI 对话同一套播报闭环：预留交互凭证 → 打断当前回答 → 分段 TTS → 恢复音乐。
     let token: InteractionToken;
+    const startedAt = Date.now();
     try {
       token = this.playback.token(`weather:${Date.now()}`, account, device);
       await this.playback.prepare(token);
+      songloft.log.info(`[WeatherResume] prepare_done_ms=${Date.now() - startedAt}`);
     } catch (error) {
       songloft.log.warn(`[Weather] prepare_failed=${String(error)}`);
       return false;
     }
+    const speakStartedAt = Date.now();
+    let speakResult: SpeechResult = 'unknown';
     try {
-      await this.speech.speak(reply, token, current);
+      speakResult = await this.speech.speak(reply, token, current);
     } catch (error) {
       songloft.log.warn(`[Weather] speak_failed=${String(error)}`);
     } finally {
+      songloft.log.info(`[WeatherResume] speak_done_ms=${Date.now() - speakStartedAt} result=${speakResult}`);
+      const finishStartedAt = Date.now();
       await this.playback.finish(token, true);
+      songloft.log.info(`[WeatherResume] finish_done_ms=${Date.now() - finishStartedAt} total_ms=${Date.now() - startedAt}`);
     }
     return true;
   }

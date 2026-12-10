@@ -52,7 +52,8 @@ export class SpeechService {
     const segments = speechSegments(answer);
     if (!segments.length)
       return 'failed';
-    for (const text of segments) {
+    for (let seg = 0; seg < segments.length; seg++) {
+      const text = segments[seg];
       if (!current())
         return 'cancelled';
       const accepted = await this.devices.textToSpeech(token.account, token.device, text, current);
@@ -64,29 +65,29 @@ export class SpeechService {
       const protection = Math.max(3000, text.length / 4 * 1000);
       let idle = 0, sample = started;
       let observedPlaying = false;
+      let lastStatus = -1;
+      let exitReason: SpeechResult = 'unknown';
       while (Date.now() - started < 90000) {
-        if (!current())
-          return 'cancelled';
+        if (!current()) { exitReason = 'cancelled'; break; }
         await new Promise<void>(resolve => setTimeout(resolve, 1000));
-        if (!current())
-          return 'cancelled';
+        if (!current()) { exitReason = 'cancelled'; break; }
         const status = await this.devices.getPlayState(token.account, token.device);
-        if (!current())
-          return 'cancelled';
+        if (!current()) { exitReason = 'cancelled'; break; }
         if (status.sampledAt && status.sampledAt > sample) {
           sample = status.sampledAt;
+          lastStatus = status.status;
           if (status.status === 1)
             observedPlaying = true;
           if (Date.now() - started < protection)
             continue;
           // 超时回执后的 idle 也可能表示根本未起播，须先观察到本轮的新 playing。
           idle = (accepted === true || observedPlaying) && (status.status === 0 || status.status === 2) ? idle + 1 : 0;
-          if (idle >= 2)
-            break;
+          if (idle >= 2) { exitReason = 'completed'; break; }
         }
       }
-      if (idle < 2)
-        return 'unknown';
+      songloft.log.info(`[WeatherResume] speak_seg=${seg} len=${text.length} ms=${Date.now() - started} idle=${idle} lastStatus=${lastStatus} reason=${exitReason}`);
+      if (exitReason !== 'completed')
+        return exitReason;
     }
     return 'completed';
   }

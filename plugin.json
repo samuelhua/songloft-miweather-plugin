@@ -27,7 +27,7 @@
   ],
   "updateUrl": "https://raw.githubusercontent.com/samuelhua/songloft-miweather-plugin/main/plugin.json",
   "download_url": "https://github.com/samuelhua/songloft-miweather-plugin/releases/download/v2026.12.10.9/miot-weather-2026.12.10.9.jsplugin.zip",
-  "entryHash": "452d8ecb994c915f3c443fd1fd52fbac54e2acc0c7fd9dac845ea30a8bb58f9c",
-  "zipHash": "9c44bcd37462e6146a40c8046e3a0a6efb366d02c6650818fe6629182738372b",
+  "entryHash": "2245d52cb7a3ca388c1d5b039de5487137d4b48206ea32711ab9eac28d71de7b",
+  "zipHash": "94f7e17e82434d45d22a283ce9042092a313a68d96d13863f0a90a2324cef13d",
   "staticHash": false
 }
