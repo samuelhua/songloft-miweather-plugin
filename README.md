@@ -1,6 +1,6 @@
 # Songloft 和风天气语音插件（miot-weather）
 
-> 版本：**2026.12.10.12** · 基于官方 [songloft-org/songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 改造，以独立 `entryPath`（`miot-weather`）打包，专用于在小爱 / MIoT 智能音箱上查询并播报和风天气。
+> 版本：**2026.12.10.13** · 基于官方 [songloft-org/songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 改造，以独立 `entryPath`（`miot-weather`）打包，专用于在小爱 / MIoT 智能音箱上查询并播报和风天气。
 
 ## 这是什么
 
@@ -69,7 +69,13 @@ npm run validate
 # 产物：dist/miot-weather.jsplugin.zip
 ```
 
-## 本次更新（v2026.12.10.12）
+## 本次更新（v2026.12.10.13）
+
+- **修复空气问句地点剥离残留**：「今天空气质量怎么样」此前把残留的「质量」当成城市候选去请求 GeoAPI（400 No Such Location），现已把「空气质量 / 质量」整体剥离，未提到地点时直接回退默认城市，少发一次无效解析。
+- **加固降雨/降雪文案**：白天阴天、夜间有雨这类昼夜不一致时，播报取夜间降水现象（如「有小雨」），不再拼出「有阴」这类无意义文案。
+- **细化分段耗时打点**：新增 `config_ms`（配置读取）、`api_ms`（天气/空气接口），与已有 `geo_ms` 一起拆分查询耗时，便于下一份日志定位慢在哪一跳。
+
+### 历史修复（v2026.12.10.12）
 
 - **打断前置**：进入天气分支后先预留凭证并打断当前原生回答，再查询和风；避免查询窗口内原回答已播完、晚到的停止指令来不及生效。查询失败 / 被更新消息作废时释放凭证且不恢复音乐。
 - **接线请求超时**：天气 / 空气 / 临近降水各接口按配置「超时（秒）」经 `X-Fetch-Timeout-Ms` 头交由后端 fetch 截断，并在 JS 侧 Promise.race 兜底快速失败（沙盒无 AbortController，底层请求无法真正取消，但调用方不再挂死）。
