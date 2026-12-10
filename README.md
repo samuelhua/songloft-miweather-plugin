@@ -1,10 +1,10 @@
-# Songloft 智能音箱（MIoT）· 和风天气语音播报改造版
+# Songloft 和风天气语音插件（miot-weather）
 
-> 基于官方 [songloft-org/songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 插件改造，在保留原 MIoT 音箱投放、播放控制、设备分组、定时任务等能力的基础上，**在插件内集成和风天气（QWeather）语音查询**。
+> 版本：**2026.12.10.10** · 基于官方 [songloft-org/songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 改造，以独立 `entryPath`（`miot-weather`）打包，专用于在小爱 / MIoT 智能音箱上查询并播报和风天气。
 
 ## 这是什么
 
-对小爱 / MIoT 智能音箱说天气、温度、下雨、风力、空气质量等问题时，插件直接调用和风天气的实况 / 预报 / 空气质量 / 临近降水接口取结构化数据并 TTS 播报，不再依赖大模型联网搜索，避免天气幻觉（例如把实况 2~7℃ 说成 11~19℃）。播报闭环复用插件原有链路：预留交互凭证 → 打断当前回答 → 分段 TTS → 恢复音乐。
+对音箱说天气、温度、下雨、风力、空气质量等问题时，插件直接调用和风天气的实况 / 预报 / 空气质量 / 临近降水接口取结构化数据并 TTS 播报，不再依赖大模型联网搜索，避免天气幻觉（例如把实况 2~7℃ 说成 11~19℃）。播报闭环复用插件原有链路：预留交互凭证 → 打断当前回答 → 分段 TTS → 恢复音乐。
 
 - **实况**：和风 v1 `/weather/v1/current/{纬度}/{经度}`，播报温度、体感温度、风向风力、湿度。
 - **预报**：和风 v1 `/weather/v1/daily/{纬度}/{经度}?days=3`，按问句识别今日 / 明天 / 后天 / 未来几天；「明天有雨吗 / 会下雪吗」结合降水类型与现象文本判断；「什么时候下雨 / 哪天下雪」扫预报找首个雨 / 雪日。
@@ -12,19 +12,21 @@
 - **临近降水**：和风 v7 `/v7/minutely/5m`（分钟级临近预报，仅中国地区，覆盖未来约两小时），播报接口返回的降水概况。
 - **地点**：支持城市名（经 GeoAPI 解析为经纬度）、LocationID 或「经度,纬度」；默认上海，可在设置页改。问句里提到城市就查该城市，没提到则查默认城市，播报开头带命中的城市名。
 
-## 截图
+## 部署注意（重要）
 
-天气设置入口：插件主页 → 设置 → 天气。
+本插件通过轮询小米云端会话监听音箱对话，与其它同账号的 MIoT 插件**并行监听、互不感知**。实测中，若后台同时装有官方 `miot` 插件且其 AI 对话兜底处于开启状态，天气问句会先被官方 `miot` 交给大模型生成回答，本插件随后再补播和风结果，出现重复播报或长回答抢先。
 
-![天气设置入口](assets/weather-settings-entry.png)
+- **建议**：只保留本插件承担音箱对话；如仍需官方 `miot`，请在其设置页关闭 AI 对话 / 聊天兜底，避免天气问句落入大模型。
+- 本插件自身的 AI 对话兜底默认关闭；后端为保留播报后自动恢复音乐，仍带最小播放 / 队列 / 索引链路代码，前端只暴露「设备 / 天气」设置入口。
 
 ## 安装
 
-1. 在 [Releases](../../releases) 页面下载最新的 `.jsplugin.zip`（文件名形如 `miot-weather-<版本>.jsplugin.zip`）。
+1. 在 [Releases](../../releases) 页面下载最新的 `.jsplugin.zip`（文件名形如 `miot-weather.jsplugin.zip`）。
 2. 登录你的 Songloft 后台，进入插件 / 智能音箱管理页，找到「上传本地插件包」入口上传。
-3. 上传后进入设置页新出现的「天气」分类，填写和风凭据并保存，打开「启用语音天气」。
+3. 上传后进入设置页的「天气」分类，填写和风凭据并保存，打开「启用语音天气」。
+4. 重启插件（或后台）让监听与配置生效。
 
-> 本插件使用独立 entryPath `miot-weather`，与官方 `miot` 插件并存、互不覆盖；本插件自身的检查更新走自己的 Release（`updateUrl` 指向本仓库 raw `plugin.json`），不会被官方 miot 的更新替换。
+> 本插件使用独立 entryPath `miot-weather`，不会覆盖官方 `miot`；本插件自身的检查更新走本仓库 Release。
 
 ## 申请和风天气 Key
 
@@ -48,7 +50,7 @@
 
 ## 从源码构建复现
 
-环境要求：Node ≥ 22.14（本包在 Node 22.23.4 构建）。
+环境要求：Node ≥ 22.14。
 
 ```bash
 # 后端依赖
@@ -66,6 +68,11 @@ npm run build
 npm run validate
 # 产物：dist/miot-weather.jsplugin.zip
 ```
+
+## 本次更新（v2026.12.10.10）
+
+- **天气开关联动启动对话监控**：打开「启用语音天气」即联动启动会话监控与语音命令引擎，解决监听开关默认关闭、前端无入口导致插件收不到语音消息的问题。
+- **修复城市解析误传整句问句**：先剥离天气意图词、时间词与语气词，再提取城市候选；问句未提到地点时直接走配置默认城市，不再把整句问句当城市名请求 GeoAPI（修复历史 400 No Such Location）。
 
 ## 已知限制与待验证
 
@@ -86,22 +93,20 @@ npm run validate
 
 | 文件 | 改动 |
 |---|---|
-| `src/weather/service.ts` | 新增：天气口令识别、v1 实况 / 3 天预报、地点城市名与问句城市名经 GeoAPI 解析、预报意图分类与文案拼装、TTS 播报闭环 |
+| `src/weather/service.ts` | 天气口令识别、v1 实况 / 3 天预报、地点城市名与问句城市名经 GeoAPI 解析、预报意图分类与文案拼装、城市候选提取、TTS 播报闭环 |
 | `src/types.ts` | 新增 `WeatherConfig` 接口，`PluginConfig` 增加 `weather` 字段 |
 | `src/config/manager.ts` | 天气配置默认值、读取归一化（补齐残缺字段） |
 | `src/handlers/config.ts` | GET `/config` 透出 weather；POST `/config` 白名单合并天气字段 |
 | `src/voicecmd/dispatcher.ts` | 音乐未命中后优先判天气；避免拦截《天气之子》这类点歌 |
-| `src/main.ts` | 装配 `WeatherService`，与 AI 对话共用同一个 `SpeechService` |
+| `src/main.ts` | 装配 `WeatherService`，与 AI 对话共用同一个 `SpeechService`；天气开关联动启动监控与语音命令引擎 |
 
 前端（Lynx，`frontend/src/`）：
 
 | 文件 | 改动 |
 |---|---|
-| `frontend/src/views/settings/WeatherSettings.tsx` | 新增：天气配置分区（开关、Host、Token、API KEY、地点） |
-| `frontend/src/App.tsx` | 设置壳只保留「设备 / 天气」两分类；已移除主页播放器、歌单列表、封面、歌词、睡眠定时面板、设备选择器等条件不渲染的内联组件 |
+| `frontend/src/views/settings/WeatherSettings.tsx` | 天气配置分区（开关、Host、Token、API KEY、地点） |
+| `frontend/src/App.tsx` | 设置壳只保留「设备 / 天气」两分类；已移除主页播放器、歌单列表、封面、歌词、睡眠定时面板、设备选择器等内联组件 |
 | `frontend/src/types.ts` / `store.ts` | 前端天气配置类型、默认值与读取归一化 |
-
-后端 AI 对话、记忆、分组、定时任务、DLNA 接收、睡眠定时器、点播 / 歌单管理等模块仍保留在后端进程内（自动恢复音乐所需的最小播放 / 队列与索引链路未剥离），前端入口已不暴露；这部分后端物理交织，剥离需配合真机验收，留待后续低风险处理。
 
 ## 商标声明
 
