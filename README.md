@@ -24,7 +24,7 @@
 2. 登录你的 Songloft 后台，进入插件 / 智能音箱管理页，找到「上传本地插件包」入口上传。
 3. 上传后进入设置页新出现的「天气」分类，填写和风凭据并保存，打开「启用语音天气」。
 
-> 本包是对 miot 插件的本地改造：后台若开启 miot 插件自动更新，更新后会回到官方版本、天气改动被覆盖。建议对 miot 暂停自动更新，或等上游在原生版本合并该能力。
+> 本插件使用独立 entryPath `miot-weather`，与官方 `miot` 插件并存、互不覆盖；本插件自身的检查更新走自己的 Release（`updateUrl` 指向本仓库 raw `plugin.json`），不会被官方 miot 的更新替换。
 
 ## 申请和风天气 Key
 
@@ -64,13 +64,12 @@ cd frontend && npx tsc --noEmit && node --test tests/*.test.mjs && cd ..
 # 打包 + 校验
 npm run build
 npm run validate
-# 产物：dist/miot.jsplugin.zip
+# 产物：dist/miot-weather.jsplugin.zip
 ```
 
 ## 已知限制与待验证
 
 - **真机播报待验收**：本包在云端完成类型检查、后端 / 前端测试与 `songloft-plugin build/validate`；音箱实际发声、播报结束后音乐恢复需真机验收。
-- **官方自动更新可能覆盖改动**：见上文「安装」提示。
 - **公网出站限制**：插件需能访问和风域名；若后台配置了网络白名单，需放行 `*.qweather.com`、`*.qweatherapi.com`。
 - **触发词前缀**：带 AI 触发词（如「小爱同学，天气怎么样」）的问句按既有分流先走 AI 对话；不带触发词的天气问句走天气模块。
 - **和风数据延迟**：实况为近实时，存在 5~20 分钟延迟。
