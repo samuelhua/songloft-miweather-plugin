@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 frontend/node_modules
 dist/
 *.log
@@ -6,6 +6,7 @@ dist/
 .mimusic-dev.json
 .songloft-dev.json
 .idea
+authorization_pending
 
 # index.html 由 plugin-builder 按 bundle 内容哈希生成；其余为忽略的构建产物。
 static/*

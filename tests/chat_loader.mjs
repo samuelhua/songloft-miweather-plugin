@@ -7,7 +7,15 @@ const ts = require('typescript');
 export function loader(overrides = {}) {
   const cache = new Map();
   function load(file) {
-    const path = resolve(dirname(fileURLToPath(import.meta.url)), file);
+    let path = resolve(dirname(fileURLToPath(import.meta.url)), file);
+    // 独立仓库布局下不存在上游 monorepo 的 toolchain 源码，回退到预构建 SDK 包。
+    if (!existsSync(path) && /plugin-sdk\/src\/index\.ts$/.test(file)) {
+      if (cache.has(file))
+        return cache.get(file);
+      const pkg = require('@songloft/plugin-sdk');
+      cache.set(file, pkg);
+      return pkg;
+    }
     if (cache.has(path))
       return cache.get(path);
     const exports = {};
@@ -17,8 +25,10 @@ export function loader(overrides = {}) {
     new Function('require', 'exports', outputText)(name => {
       if (Object.hasOwn(overrides, name))
         return overrides[name];
-      if (name === '@songloft/plugin-sdk')
-        return load('../../../toolchain/packages/plugin-sdk/src/index.ts');
+      if (name === '@songloft/plugin-sdk') {
+        const sdkSrc = resolve(dirname(path), '../../../toolchain/packages/plugin-sdk/src/index.ts');
+        return existsSync(sdkSrc) ? load(sdkSrc) : require('@songloft/plugin-sdk');
+      }
       if (!name.startsWith('.'))
         return require(name);
       const base = resolve(dirname(path), name);
