@@ -13,34 +13,20 @@ import SlButton from "../../ui/SlButton.tsx";
 import SlCheckbox from "../../ui/SlCheckbox.tsx";
 import SlInput from "../../ui/SlInput.tsx";
 import SlSelect from "../../ui/SlSelect.tsx";
-import SlSwitch from "../../ui/SlSwitch.tsx";
-import SlDisclosure from "../../ui/SlDisclosure.tsx";
-import DLNAReceiverSettings from "./DLNAReceiverSettings.tsx";
 import { del, postEnvelope } from "../../api";
-import { serverUrl, openExternal, navigation } from "../../runtime";
+import { serverUrl, openExternal } from "../../runtime";
 import {
   deviceId,
   deviceName,
   confirmAction,
-  deleteGroup,
-  deleteProgressGroup,
   loadAccountsAndDevices,
-  loadGroups,
-  loadProgressGroups,
   messageOf,
   saveConfig,
-  saveGroup,
-  saveProgressGroup,
   state,
   toggleManaged,
   notify,
 } from "../../store";
-import type { DeviceGroup, DeviceMember, ProgressGroup, SelectOption } from "../../types";
-interface MusicApiModelRow {
-  hardware: string;
-  deviceName: string;
-  inDefaults: boolean;
-}
+import type { SelectOption } from "../../types";
 const pageState = {
   name: "DeviceSettings",
   createState(input, {}) {
@@ -61,14 +47,6 @@ const pageState = {
     const qrUrl = ref("");
     const qrStatus = ref("");
     const qrBusy = ref(false);
-    const groupEditor = ref(false);
-    const editGroupId = ref("");
-    const groupName = ref("");
-    const selectedMembers = ref<string[]>([]);
-    const progressGroupEditor = ref(false);
-    const editProgressGroupId = ref("");
-    const progressGroupName = ref("");
-    const selectedProgressMembers = ref<string[]>([]);
     let qrTimer: ReturnType<typeof setTimeout> | null = null;
     // 每次 startQr 自增的代次；旧 pollQrOnce 发现 gen 不匹配即退出，
     // 避免用户连点"获取二维码"时旧轮询链劫持新一轮（旧链 resolved 后用旧 account_id 重排）。
@@ -108,7 +86,7 @@ const pageState = {
       if (input.active !== false) void refreshDevices();
     });
     function refreshDevices() {
-      return Promise.all([loadAccountsAndDevices(), loadGroups(), loadProgressGroups()]).catch(
+      return loadAccountsAndDevices().catch(
         (error) => notify(messageOf(error), "error"),
       );
     }
@@ -123,17 +101,7 @@ const pageState = {
         scheduleQrPoll(0);
       },
     );
-    watch(groupEditor, (open) => {
-      navigation.editorOpen = open;
-    });
-    watch(
-      () => navigation.editorOpen,
-      (open) => {
-        if (!open) groupEditor.value = false;
-      },
-    );
     onUnmounted(() => {
-      navigation.editorOpen = false;
       qrGen++; // 让任何在飞的 pollQrOnce 因 gen 不匹配而退出
       stopQrPolling();
     });
@@ -413,142 +381,8 @@ const pageState = {
         notify(messageOf(error), "error");
       }
     }
-    function openGroup(group?: DeviceGroup) {
-      groupEditor.value = true;
-      editGroupId.value = group?.id || "";
-      groupName.value = group?.name || "";
-      selectedMembers.value = (group?.members || []).map(
-        (member) => `${member.account_id}:${member.device_id}`,
-      );
-    }
-    function closeGroup() {
-      groupEditor.value = false;
-    }
-    async function saveCurrentGroup() {
-      if (!groupName.value.trim() || selectedMembers.value.length < 2) {
-        notify("请输入分组名称并至少选择两台设备", "warning");
-        return;
-      }
-      const members: DeviceMember[] = selectedMembers.value.map((value) => {
-        const [account_id, device_id] = value.split(":");
-        return { account_id, device_id };
-      });
-      try {
-        await saveGroup({
-          id: editGroupId.value || undefined,
-          name: groupName.value.trim(),
-          members,
-        });
-        closeGroup();
-      } catch (error) {
-        notify(messageOf(error), "error");
-      }
-    }
-    async function removeGroup(id: string) {
-      if (
-        (
-          await confirmAction(
-            "删除设备分组",
-            "删除后成员会恢复为独立设备播放。",
-            "删除",
-            true,
-          )
-        ).confirmed
-      ) {
-        try {
-          await deleteGroup(id);
-        } catch (error) {
-          notify(messageOf(error), "error");
-        }
-      }
-    }
-    function openProgressGroup(group?: ProgressGroup) {
-      progressGroupEditor.value = true;
-      editProgressGroupId.value = group?.id || "";
-      progressGroupName.value = group?.name || "";
-      selectedProgressMembers.value = (group?.members || []).map(
-        (member) => `${member.account_id}:${member.device_id}`,
-      );
-    }
-    function closeProgressGroup() {
-      progressGroupEditor.value = false;
-    }
-    async function saveCurrentProgressGroup() {
-      if (!progressGroupName.value.trim() || selectedProgressMembers.value.length < 2) {
-        notify("请输入共享组名称并至少选择两台设备", "warning");
-        return;
-      }
-      const members: DeviceMember[] = selectedProgressMembers.value.map((value) => {
-        const separator = value.indexOf(":");
-        return { account_id: value.slice(0, separator), device_id: value.slice(separator + 1) };
-      });
-      try {
-        await saveProgressGroup({
-          id: editProgressGroupId.value || undefined,
-          name: progressGroupName.value.trim(),
-          members,
-        });
-        closeProgressGroup();
-      } catch (error) {
-        notify(messageOf(error), "error");
-      }
-    }
-    async function removeProgressGroup(id: string) {
-      if (!(await confirmAction("删除播放进度共享组", "成员会恢复为各自独立进度。", "删除", true)).confirmed) return;
-      try {
-        await deleteProgressGroup(id);
-      } catch (error) {
-        notify(messageOf(error), "error");
-      }
-    }
     // 用户账号下所有设备去重后的型号（hardware 优先）。设置项以设备实际存在的型号为主，
     // 未在设备列表中出现的默认清单项以徽章形式提示。
-    const musicApiModelRows = computed<MusicApiModelRow[]>(() => {
-      const rows = new Map<string, MusicApiModelRow>();
-      for (const account of state.devices) {
-        for (const device of account.devices) {
-          const hw = (device.hardware || device.model || "")
-            .trim()
-            .toUpperCase();
-          if (!hw) continue;
-          if (!rows.has(hw)) {
-            rows.set(hw, {
-              hardware: hw,
-              deviceName: deviceName(device),
-              inDefaults: state.config.music_api_model_defaults.includes(hw),
-            });
-          }
-        }
-      }
-      return Array.from(rows.values()).sort((a, b) =>
-        a.hardware.localeCompare(b.hardware),
-      );
-    });
-    const defaultsMissingFromDevices = computed(() => {
-      const seen = new Set(musicApiModelRows.value.map((row) => row.hardware));
-      return (state.config.music_api_model_defaults || []).filter(
-        (hw) => !seen.has(hw),
-      );
-    });
-    function isMusicApiEnabled(hardware: string): boolean {
-      const disabled = state.config.music_api_model_disabled || [];
-      if (disabled.includes(hardware)) return false;
-      return (state.config.music_api_model_defaults || []).includes(hardware);
-    }
-    async function toggleMusicApi(
-      hardware: string,
-      enabled: boolean,
-    ): Promise<void> {
-      const defaults = state.config.music_api_model_defaults || [];
-      const current = new Set(state.config.music_api_model_disabled || []);
-      if (enabled) {
-        current.delete(hardware);
-      } else if (defaults.includes(hardware)) {
-        // 默认启用的型号才需要显式禁用；不在默认里的型号本就不走 Music API，不用记录。
-        current.add(hardware);
-      }
-      await saveConfig({ music_api_model_disabled: Array.from(current) });
-    }
     const bindings = {
       authTab,
       serverChoice,
@@ -567,14 +401,6 @@ const pageState = {
       qrUrl,
       qrStatus,
       qrBusy,
-      groupEditor,
-      editGroupId,
-      groupName,
-      selectedMembers,
-      progressGroupEditor,
-      editProgressGroupId,
-      progressGroupName,
-      selectedProgressMembers,
       get qrTimer() {
         return qrTimer;
       },
@@ -605,27 +431,12 @@ const pageState = {
       relogin,
       removeAccount,
       setManaged,
-      openGroup,
-      closeGroup,
-      saveCurrentGroup,
-      removeGroup,
-      openProgressGroup,
-      closeProgressGroup,
-      saveCurrentProgressGroup,
-      removeProgressGroup,
-      musicApiModelRows,
-      defaultsMissingFromDevices,
-      isMusicApiEnabled,
-      toggleMusicApi,
       SectionCard,
       SettingRow,
       SlButton,
       SlCheckbox,
       SlInput,
       SlSelect,
-      SlSwitch,
-      SlDisclosure,
-      DLNAReceiverSettings,
       get deviceId() {
         return deviceId;
       },
@@ -885,332 +696,6 @@ export default function DeviceSettings(props: any) {
           ))}
         </NativeView>
       </SectionCard>
-      <SectionCard
-        title="设备分组"
-        icon="speaker_group"
-        description="组内设备共享队列、播放模式和控制操作；一台设备只能属于一个组。"
-      >
-        <NativeView className="form-body">
-          <SlButton
-            variant="filled"
-            block
-            label="新建分组"
-            icon="add"
-            onClick={($event: any) => {
-              vm.openGroup();
-            }}
-          ></SlButton>
-          {vm.groupEditor ? (
-            <NativeView className="sub-panel">
-              <NativeView className="field">
-                <NativeView className="field-label">
-                  <text>分组名称</text>
-                </NativeView>
-                <SlInput
-                  modelValue={vm.groupName}
-                  onUpdateModelValue={($event: any) => {
-                    vm.groupName = $event;
-                  }}
-                  placeholder="例如 客厅 + 卧室"
-                  aria-label="分组名称"
-                ></SlInput>
-              </NativeView>
-              <NativeView className="field-label">
-                <text>选择至少两台已管理设备</text>
-              </NativeView>
-              {renderItems(vm.managed, (item) => (
-                <NativeView
-                  key={`${item.accountId}:${vm.deviceId(item.device)}`}
-                  className="device-check-row"
-                >
-                  <SlCheckbox
-                    modelValue={vm.selectedMembers.includes(
-                      `${item.accountId}:${vm.deviceId(item.device)}`,
-                    )}
-                    onUpdateModelValue={(value) =>
-                      value
-                        ? vm.selectedMembers.push(
-                            `${item.accountId}:${vm.deviceId(item.device)}`,
-                          )
-                        : (vm.selectedMembers = vm.selectedMembers.filter(
-                            (key) =>
-                              key !==
-                              `${item.accountId}:${vm.deviceId(item.device)}`,
-                          ))
-                    }
-                  ></SlCheckbox>
-                  <NativeView className="device-check-copy">
-                    <NativeView>
-                      <text>{displayText(vm.deviceName(item.device))}</text>
-                    </NativeView>
-                    <NativeView>
-                      <text>{displayText(item.accountId)}</text>
-                    </NativeView>
-                  </NativeView>
-                </NativeView>
-              ))}
-              <NativeView className="field-actions">
-                <SlButton
-                  variant="text"
-                  label="取消"
-                  onClick={($event: any) => {
-                    void vm.closeGroup($event);
-                  }}
-                ></SlButton>
-                <SlButton
-                  variant="filled"
-                  label="保存"
-                  icon="save"
-                  onClick={($event: any) => {
-                    void vm.saveCurrentGroup($event);
-                  }}
-                ></SlButton>
-              </NativeView>
-            </NativeView>
-          ) : null}
-          {!vm.state.groups.length && !vm.groupEditor ? (
-            <NativeView className="empty-state">
-              <text>暂无分组</text>
-            </NativeView>
-          ) : null}
-          {renderItems(vm.state.groups, (group) => (
-            <NativeView key={group.id} className="list-item">
-              <NativeView className="list-item-copy">
-                <NativeView className="list-item-title">
-                  <text>{displayText(group.name)}</text>
-                </NativeView>
-                <NativeView className="list-item-subtitle">
-                  <text>{displayText(group.members.length)} 台设备</text>
-                </NativeView>
-              </NativeView>
-              <SlButton
-                variant="icon"
-                icon="edit"
-                title="编辑分组"
-                onClick={($event: any) => {
-                  vm.openGroup(group);
-                }}
-              ></SlButton>
-              <SlButton
-                variant="icon"
-                icon="delete"
-                title="删除分组"
-                onClick={($event: any) => {
-                  vm.removeGroup(group.id);
-                }}
-              ></SlButton>
-            </NativeView>
-          ))}
-        </NativeView>
-      </SectionCard>
-      <SectionCard
-        title="播放进度共享"
-        icon="queue_music"
-        description="把指定设备放入同一组后，播放歌单会从最近一次进度继续。未加入共享组的设备保持独立。"
-      >
-        <NativeView className="form-body">
-          <SlButton
-            variant="filled"
-            block
-            label="新建共享组"
-            icon="add"
-            onClick={($event: any) => {
-              vm.openProgressGroup();
-            }}
-          ></SlButton>
-          {vm.progressGroupEditor ? (
-            <NativeView className="sub-panel">
-              <NativeView className="field">
-                <NativeView className="field-label">
-                  <text>共享组名称</text>
-                </NativeView>
-                <SlInput
-                  modelValue={vm.progressGroupName}
-                  onUpdateModelValue={($event: any) => {
-                    vm.progressGroupName = $event;
-                  }}
-                  placeholder="例如 故事播放"
-                  aria-label="共享组名称"
-                ></SlInput>
-              </NativeView>
-              <NativeView className="field-label">
-                <text>选择至少两台设备</text>
-              </NativeView>
-              {renderItems(vm.managed, (item) => {
-                const key = `${item.accountId}:${vm.deviceId(item.device)}`;
-                return (
-                  <NativeView key={key} className="device-check-row">
-                    <SlCheckbox
-                      modelValue={vm.selectedProgressMembers.includes(key)}
-                      onUpdateModelValue={(value) =>
-                        value
-                          ? vm.selectedProgressMembers.push(key)
-                          : (vm.selectedProgressMembers = vm.selectedProgressMembers.filter(
-                              (member) => member !== key,
-                            ))
-                      }
-                    ></SlCheckbox>
-                    <NativeView className="device-check-copy">
-                      <NativeView>
-                        <text>{displayText(vm.deviceName(item.device))}</text>
-                      </NativeView>
-                      <NativeView>
-                        <text>{displayText(item.accountId)}</text>
-                      </NativeView>
-                    </NativeView>
-                  </NativeView>
-                );
-              })}
-              <NativeView className="field-actions">
-                <SlButton
-                  variant="text"
-                  label="取消"
-                  onClick={($event: any) => {
-                    vm.closeProgressGroup();
-                  }}
-                ></SlButton>
-                <SlButton
-                  variant="filled"
-                  label="保存"
-                  icon="save"
-                  onClick={($event: any) => {
-                    void vm.saveCurrentProgressGroup();
-                  }}
-                ></SlButton>
-              </NativeView>
-            </NativeView>
-          ) : null}
-          {!vm.state.progressGroups.length && !vm.progressGroupEditor ? (
-            <NativeView className="empty-state">
-              <text>暂无共享组，设备会各自保存进度</text>
-            </NativeView>
-          ) : null}
-          {renderItems(vm.state.progressGroups, (group) => (
-            <NativeView key={group.id} className="list-item">
-              <NativeView className="list-item-copy">
-                <NativeView className="list-item-title">
-                  <text>{displayText(group.name)}</text>
-                </NativeView>
-                <NativeView className="list-item-subtitle">
-                  <text>{displayText(group.members.length)} 台设备共享进度</text>
-                </NativeView>
-              </NativeView>
-              <SlButton
-                variant="icon"
-                icon="edit"
-                title="编辑共享组"
-                onClick={($event: any) => {
-                  vm.openProgressGroup(group);
-                }}
-              ></SlButton>
-              <SlButton
-                variant="icon"
-                icon="delete"
-                title="删除共享组"
-                onClick={($event: any) => {
-                  void vm.removeProgressGroup(group.id);
-                }}
-              ></SlButton>
-            </NativeView>
-          ))}
-        </NativeView>
-      </SectionCard>
-      <DLNAReceiverSettings active={props.active} />
-      <SlDisclosure
-        title="高级设备兼容"
-        icon="speaker"
-        description="按设备型号调整 Music API 与指示灯行为。"
-      >
-        <NativeView className="form-body">
-          <NativeView className="field-label">
-            <text>按型号选择 Music API 播放</text>
-          </NativeView>
-          <NativeView className="field-help">
-            <text>
-              勾选使用 Music API，取消勾选使用直链播放。部分型号需要 Music API
-              才能正常发声，兼容性取决于设备固件。
-            </text>
-          </NativeView>
-          <NativeView className="field-help">
-            <text>
-              遇到歌尾复播或切歌异常时，可尝试取消勾选；若取消后无声，请重新勾选。
-            </text>
-          </NativeView>
-          <NativeView className="field-help">
-            <text>
-              保存后，下次下发歌曲时生效，当前播放不会立即切换；同一型号的所有设备共用此设置。
-            </text>
-          </NativeView>
-          {!vm.musicApiModelRows.length ? (
-            <NativeView className="field-help">
-              <text>
-                尚未识别到任何设备型号，登录并开启设备管理后会出现在这里。
-              </text>
-            </NativeView>
-          ) : null}
-          {renderItems(vm.musicApiModelRows, (row) => (
-            <NativeView key={row.hardware} className="device-check-row">
-              <SlCheckbox
-                modelValue={vm.isMusicApiEnabled(row.hardware)}
-                disabled={!row.inDefaults}
-                ariaLabel={`使用 Music API 播放 ${row.hardware}`}
-                onUpdateModelValue={($event: any) => {
-                  vm.toggleMusicApi(row.hardware, $event);
-                }}
-              ></SlCheckbox>
-              <NativeView className="device-check-copy">
-                <NativeView>
-                  <text>{displayText(row.hardware)}</text>
-                </NativeView>
-                <NativeView>
-                  <text>{displayText(row.deviceName)}</text>
-                </NativeView>
-                <NativeView>
-                  <text>
-                    当前设置：
-                    {displayText(
-                      vm.isMusicApiEnabled(row.hardware)
-                        ? "Music API"
-                        : "直链播放",
-                    )}
-                  </text>
-                </NativeView>
-              </NativeView>
-              {row.inDefaults ? (
-                <NativeView className="chip chip-success">
-                  <text>默认</text>
-                </NativeView>
-              ) : null}
-            </NativeView>
-          ))}
-          {vm.defaultsMissingFromDevices.length ? (
-            <NativeView className="field-help">
-              <text> 默认清单中未在当前账号出现的型号： </text>
-              {renderItems(vm.defaultsMissingFromDevices, (hw) => (
-                <NativeView
-                  key={hw}
-                  className="chip"
-                  style={styleObject("margin-left:6px")}
-                >
-                  <text>{displayText(hw)}</text>
-                </NativeView>
-              ))}
-            </NativeView>
-          ) : null}
-        </NativeView>
-        <SettingRow
-          title="播放时保持指示灯"
-          subtitle="关闭后播放时音箱指示灯不亮，适合夜间使用"
-        >
-          <SlSwitch
-            modelValue={vm.state.config.indicator_light_enabled}
-            aria-label="播放时保持指示灯"
-            onUpdateModelValue={($event: any) => {
-              vm.saveConfig({ indicator_light_enabled: $event });
-            }}
-          ></SlSwitch>
-        </SettingRow>
-      </SlDisclosure>
     </>
   );
 }
