@@ -312,6 +312,11 @@ async function onInit(): Promise<void> {
   if (pluginConfig.voice_command_enabled || weatherActive) {
     voiceEngine.setEnabled(true);
   }
+  // 天气启用时后台预解析默认城市坐标，把冷启动的 GeoAPI 往返 / 建连成本前移到空闲期；
+  // prewarm 内部已静默兜底，这里再补一层 catch 避免未处理 rejection。
+  if (weatherActive) {
+    weatherService.prewarm().catch(() => {});
+  }
 
   songloft.log.info('MIoT 智能音箱插件初始化完成');
 }

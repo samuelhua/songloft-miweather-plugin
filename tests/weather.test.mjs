@@ -5,8 +5,15 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
-// 宿主注入的全局日志对象；单测环境提供空桩，避免日志访问抛 ReferenceError。
-globalThis.songloft = { log: { info() {}, warn() {}, error() {} } };
+// 宿主注入的全局日志与 storage 桥接；单测环境提供内存空桩，避免访问抛 ReferenceError。
+const storageMap = new Map();
+globalThis.songloft = {
+  log: { info() {}, warn() {}, error() {} },
+  storage: {
+    get: async (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    set: async (k, v) => { storageMap.set(k, v); },
+  },
+};
 const source = readFileSync(new URL('../src/weather/service.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -31,9 +38,11 @@ const stub = {
   },
   minute: { code: '200', summary: '未来两小时无降水' },
 };
+let geoCalls = 0;
 const httpStub = {
   fetchJSON: async (url) => {
     if (url.includes('city/lookup')) {
+      geoCalls++;
       if (geoBehavior === 'miss') throw new Error('HTTP 400: No Such Location');
       return geoPayload;
     }
@@ -206,6 +215,28 @@ test('resolveCoords: 经纬度按旧约定翻转成纬度,经度', async () => {
   const svc = new WeatherService({}, {}, {});
   const r = await svc.resolveCoords({ ...SAMPLE_CFG, location: '121.66, 31.80' });
   assert.deepEqual(r, { lat: '31.80', lon: '121.66', cityName: '' });
+});
+
+test('resolveCoords: 重启后从持久化缓存命中，不再调 GeoAPI', async () => {
+  storageMap.clear();
+  geoCalls = 0;
+  const svc1 = new WeatherService({}, {}, {});
+  const r1 = await svc1.resolveCoords(SAMPLE_CFG);
+  assert.equal(geoCalls, 1, '首次解析调用一次 GeoAPI');
+  // 模拟进程重启 / 会话重建：新实例内存为空，应从持久化表回填。
+  const svc2 = new WeatherService({}, {}, {});
+  const r2 = await svc2.resolveCoords(SAMPLE_CFG);
+  assert.deepEqual(r2, r1);
+  assert.equal(geoCalls, 1, '持久化命中后未再次调用 GeoAPI');
+});
+
+test('prewarm: 未启用 / 无凭据时静默跳过，不调 GeoAPI', async () => {
+  geoCalls = 0;
+  const disabled = { ...SAMPLE_CFG, enabled: false, api_key: '', token: '' };
+  const config = { getConfig: async () => ({ weather: disabled }) };
+  const svc = new WeatherService(config, {}, {});
+  await svc.prewarm();
+  assert.equal(geoCalls, 0, '未启用未触发 GeoAPI');
 });
 
 test('extractLocationQuery: 剥离天气/时间/语气词，抽出城市候选', () => {

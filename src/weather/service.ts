@@ -84,6 +84,18 @@ interface GeoResponse {
   location?: GeoLocation[];
 }
 
+/** 坐标缓存条目（内存 + 持久化两层）。savedAt 便于后续做过期清理。 */
+interface GeoCacheEntry {
+  lat: string;
+  lon: string;
+  cityName: string;
+  savedAt: number;
+}
+type GeoPersistedMap = Record<string, GeoCacheEntry>;
+
+/** 持久化坐标缓存的 storage 键；坐标是城市地理属性，与 host / 凭据解耦。 */
+const STORAGE_KEY_GEO = 'weather_geo:v1';
+
 /** 天气意图关键词；命中即视为天气查询。避免误杀点歌，故不收录「歌/唱/播」。 */
 const WEATHER_PATTERN =
   /(天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|雾霾|空气|空气质量|污染|aqi|AQI|天气怎么样|天气如何)/;
@@ -345,11 +357,55 @@ export class WeatherService {
   /** 地点 → 经纬度/城市名 的内存缓存，避免每次语音提问重复调用 GeoAPI。 */
   private geoCache = new Map<string, { lat: string; lon: string; cityName: string }>();
 
+  /**
+   * 持久化坐标缓存（重启 / 会话重建后仍命中，避免冷启动再打一次 GeoAPI）。
+   * null 表示尚未从 storage 加载；首次解析前惰性加载。
+   */
+  private geoPersisted: GeoPersistedMap | null = null;
+
   constructor(
     private config: ConfigManager,
     private playback: PlaybackCoordinator,
     private speech: SpeechService,
   ) {}
+
+  /** 安全取 storage 桥接；测试桩 / 旧宿主未注入时返回 null，持久化层静默降级为纯内存。 */
+  private storage(): { get(k: string): Promise<unknown>; set(k: string, v: string): Promise<void> } | null {
+    const s = (globalThis as { songloft?: { storage?: unknown } }).songloft?.storage as Record<string, unknown> | undefined;
+    return s && typeof s.get === 'function' && typeof s.set === 'function'
+      ? s as { get(k: string): Promise<unknown>; set(k: string, v: string): Promise<void> }
+      : null;
+  }
+
+  /** 惰性加载持久化坐标表；storage 缺失 / 数据损坏时返回空表。 */
+  private async loadPersistedGeo(): Promise<GeoPersistedMap> {
+    if (this.geoPersisted !== null) return this.geoPersisted;
+    const store = this.storage();
+    this.geoPersisted = {};
+    if (!store) return this.geoPersisted;
+    try {
+      const raw = await store.get(STORAGE_KEY_GEO);
+      if (typeof raw === 'string' && raw) {
+        const parsed = JSON.parse(raw) as GeoPersistedMap;
+        if (parsed && typeof parsed === 'object') this.geoPersisted = parsed;
+      }
+    } catch {
+      this.geoPersisted = {};
+    }
+    return this.geoPersisted;
+  }
+
+  /** 把一条解析结果写回持久化表（异步落盘，失败静默，不阻塞语音时序）。 */
+  private persistGeoEntry(key: string, entry: GeoCacheEntry): void {
+    const store = this.storage();
+    if (!store) return;
+    void this.loadPersistedGeo()
+      .then((map) => {
+        map[key] = entry;
+        return store.set(STORAGE_KEY_GEO, JSON.stringify(map));
+      })
+      .catch(() => {});
+  }
 
   /** 是否为天气查询（纯规则匹配，不读配置）。 */
   matches(text: string): boolean {
@@ -451,6 +507,22 @@ export class WeatherService {
     }
   }
 
+  /**
+   * 启动后台预热：空闲期预解析默认城市坐标并填充缓存，把冷启动的 GeoAPI 往返 / 建连
+   * 成本从首条语音前移到启动阶段。未启用 / 无凭据 / 解析失败均静默，不影响主流程。
+   */
+  async prewarm(): Promise<void> {
+    try {
+      const cfg = (await this.config.getConfig()).weather;
+      if (!cfg.enabled) return;
+      if (!cfg.token.trim() && !cfg.api_key.trim()) return;
+      await this.resolveCoords(cfg);
+      songloft.log.info('[Weather] prewarm done');
+    } catch (error) {
+      songloft.log.warn(`[Weather] prewarm_failed=${String(error)}`);
+    }
+  }
+
   /** 构造和风请求的 Host 与鉴权请求头。 */
   private requestContext(cfg: WeatherConfig): { host: string; headers: Record<string, string> } {
     let host = cfg.api_host.trim().replace(/\/+$/, '');
@@ -504,10 +576,20 @@ export class WeatherService {
     const cached = this.geoCache.get(cacheKey);
     if (cached) return cached;
 
+    // 内存未命中：先查持久化表（重启后免打 GeoAPI），命中回填内存。
+    const persisted = await this.loadPersistedGeo();
+    const persistedHit = persisted[cacheKey];
+    if (persistedHit && persistedHit.lat && persistedHit.lon) {
+      const resolved = { lat: persistedHit.lat, lon: persistedHit.lon, cityName: persistedHit.cityName };
+      this.geoCache.set(cacheKey, resolved);
+      return resolved;
+    }
+
     const hit = await this.lookupGeo(cfg, raw);
     if (!hit.lat || !hit.lon) throw new Error('geo missing coordinates');
     const resolved = { lat: hit.lat, lon: hit.lon, cityName: hit.name || '' };
     this.geoCache.set(cacheKey, resolved);
+    this.persistGeoEntry(cacheKey, { ...resolved, savedAt: Date.now() });
     return resolved;
   }
 
