@@ -94,8 +94,8 @@ const LOCATION_STRIP: RegExp[] = [
   /今天|明天|明日|后天|大后天|今晚|今夜|下午|晚上|白天|未来|接下来|最近|这几天|几天|一周|三天|什么时候|啥时候|哪天|哪一天|何时|现在|马上|立刻|一会儿|一会|几分钟|五分钟|半小时|短时/g,
   // 天气意图与疑问
   /天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|空气|空气质量|污染|aqi|怎么样|如何|会不会|多少/gi,
-  // 语气助词 / 连接词
-  /吗|呢|啊|呀|吧|的|了|是|在|有|和|跟|与|请问|一下/g,
+  // 语气助词 / 连接词 / 助动词
+  /吗|呢|啊|呀|吧|的|了|是|在|有|和|跟|与|请问|一下|不|会|下|能/g,
 ];
 
 /**
@@ -524,7 +524,9 @@ export class WeatherService {
     if (!parts.length) throw new Error('empty weather payload');
 
     const reply = parts.join('，') + '。';
-    return cityName ? `${cityName}，${reply}` : reply;
+    const spoken = cityName ? `${cityName}，${reply}` : reply;
+    songloft.log.info(`[Weather] endpoint=current city=${cityName || '默认'} reply=${spoken}`);
+    return spoken;
   }
 
   /** 调用和风 v1 每日预报接口并拼装播报文案。 */
@@ -541,7 +543,9 @@ export class WeatherService {
     const data = await fetchJSON<V1Daily>(url, { headers });
     if (!data.days || !data.days.length) throw new Error('empty daily payload');
     const reply = buildDailyReply(data.days, target, rawText);
-    return cityName ? `${cityName}，${reply}` : reply;
+    const spoken = cityName ? `${cityName}，${reply}` : reply;
+    songloft.log.info(`[Weather] endpoint=daily target=${target} city=${cityName || '默认'} reply=${spoken}`);
+    return spoken;
   }
 
   /** 调用和风 v1 实时空气质量接口并拼装播报文案。 */
@@ -560,7 +564,9 @@ export class WeatherService {
     const head = idx.category ? `现在空气质量${idx.category}` : '现在空气质量';
     const mid = [aqi, poll].filter(Boolean).join('，');
     const reply = mid ? `${head}，${mid}。` : `${head}。`;
-    return cityName ? `${cityName}，${reply}` : reply;
+    const spoken = cityName ? `${cityName}，${reply}` : reply;
+    songloft.log.info(`[Weather] endpoint=airCurrent city=${cityName || '默认'} reply=${spoken}`);
+    return spoken;
   }
 
   /** 调用和风 v1 空气质量每日预报接口并拼装播报文案。 */
@@ -589,7 +595,9 @@ export class WeatherService {
       if (!item) throw new Error('air daily item not found');
       reply = airLine(TARGET_LABEL[target as SingleTarget], item);
     }
-    return cityName ? `${cityName}，${reply}` : reply;
+    const spoken = cityName ? `${cityName}，${reply}` : reply;
+    songloft.log.info(`[Weather] endpoint=airDaily target=${target} city=${cityName || '默认'} reply=${spoken}`);
+    return spoken;
   }
 
   /** 调用和风 v7 分钟级降水（临近预报）接口并拼装播报文案。 */
@@ -611,6 +619,8 @@ export class WeatherService {
         ? `${first.fxTime}前后有${first.type === 'snow' ? '雪' : '雨'}`
         : '未来两小时无降水。';
     }
-    return cityName ? `${cityName}，${reply}` : reply;
+    const spoken = cityName ? `${cityName}，${reply}` : reply;
+    songloft.log.info(`[Weather] endpoint=minute city=${cityName || '默认'} reply=${spoken}`);
+    return spoken;
   }
 }

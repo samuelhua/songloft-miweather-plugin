@@ -1,6 +1,6 @@
 # Songloft 和风天气语音插件（miot-weather）
 
-> 版本：**2026.12.10.10** · 基于官方 [songloft-org/songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 改造，以独立 `entryPath`（`miot-weather`）打包，专用于在小爱 / MIoT 智能音箱上查询并播报和风天气。
+> 版本：**2026.12.10.11** · 基于官方 [songloft-org/songloft-plugin-miot](https://github.com/songloft-org/songloft-plugin-miot) 改造，以独立 `entryPath`（`miot-weather`）打包，专用于在小爱 / MIoT 智能音箱上查询并播报和风天气。
 
 ## 这是什么
 
@@ -69,7 +69,12 @@ npm run validate
 # 产物：dist/miot-weather.jsplugin.zip
 ```
 
-## 本次更新（v2026.12.10.10）
+## 本次更新（v2026.12.10.11）
+
+- **补天气请求成功日志**：实况 / 每日预报 / 空气实况 / 空气预报 / 临近降水五个接口成功返回后，各写一条带端点、城市与播报内容的 info 日志，便于真机核验实际调用了哪个接口（此前成功请求不在日志留痕）。
+- **修复地点剥离残留**：「未来三天下不下雨」「未来几天会不会下雨」类问句剥离后不再残留「下不」等非城市候选，避免多发一次 GeoAPI 400。
+
+### 历史修复（v2026.12.10.10）
 
 - **天气开关联动启动对话监控**：打开「启用语音天气」即联动启动会话监控与语音命令引擎，解决监听开关默认关闭、前端无入口导致插件收不到语音消息的问题。
 - **修复城市解析误传整句问句**：先剥离天气意图词、时间词与语气词，再提取城市候选；问句未提到地点时直接走配置默认城市，不再把整句问句当城市名请求 GeoAPI（修复历史 400 No Such Location）。

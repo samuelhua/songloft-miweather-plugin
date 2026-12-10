@@ -5,6 +5,8 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
+// 宿主注入的全局日志对象；单测环境提供空桩，避免日志访问抛 ReferenceError。
+globalThis.songloft = { log: { info() {}, warn() {}, error() {} } };
 const source = readFileSync(new URL('../src/weather/service.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -202,6 +204,9 @@ test('extractLocationQuery: 剥离天气/时间/语气词，抽出城市候选',
   assert.equal(extractLocationQuery('今天天气如何'), null);
   assert.equal(extractLocationQuery('明天下雨吗'), null);
   assert.equal(extractLocationQuery('现在几度'), null);
+  // 「下不下 / 会不会」类助动词残留需剥净，不应误留「下不」等城市候选
+  assert.equal(extractLocationQuery('未来三天下不下雨'), null);
+  assert.equal(extractLocationQuery('未来几天会不会下雨'), null);
 });
 
 test('lookupCityByText: 命中城市返回坐标；无地点问句不调 GeoAPI', async () => {
