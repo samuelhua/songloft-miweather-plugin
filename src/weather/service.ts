@@ -1,0 +1,583 @@
+// 和风天气（QWeather）语音天气服务
+//
+// 在语音分流中优先于 AI 兜底命中天气查询，直接调用和风新版 v1 实况 / 每日预报接口
+// 取结构化数据，复用现有 PlaybackCoordinator + SpeechService 完成「打断 → TTS 播报 →
+// 恢复音乐」闭环，回答不依赖大模型联网搜索。
+
+import type { ConfigManager } from '../config/manager';
+import type { PlaybackCoordinator, InteractionToken } from '../playback/coordinator';
+import type { SpeechService } from '../chat/speech';
+import { fetchJSON } from '../utils/http';
+import type { WeatherConfig } from '../types';
+
+/** 和风 v1 实况返回结构（仅保留播报所需字段）。 */
+interface V1Current {
+  condition?: { text?: string };
+  temperature?: { value?: number };
+  feelsLike?: { value?: number };
+  /** 相对湿度，0~1 小数。 */
+  humidity?: number;
+  wind?: { direction?: { compass?: string }; scale?: number };
+}
+
+/** 和风 v1 每日预报单日（仅保留播报所需字段）。 */
+interface V1Day {
+  forecastStartTime?: string;
+  temperatureMax?: { value?: number };
+  temperatureMin?: { value?: number };
+  daytime?: {
+    condition?: { text?: string };
+    wind?: { direction?: { compass?: string }; scale?: number };
+    precipitation?: { type?: string };
+  };
+  nighttime?: {
+    condition?: { text?: string };
+    precipitation?: { type?: string };
+  };
+}
+
+/** 和风 v1 每日预报返回结构。 */
+interface V1Daily {
+  days?: V1Day[];
+}
+
+/** 和风 v1 空气质量指数（本地 AQI / 通用 QAQI 之一）。 */
+interface V1AirIndex {
+  code?: string;
+  aqiDisplay?: string;
+  category?: string;
+  primaryPollutant?: { name?: string } | null;
+}
+
+/** 和风 v1 实时空气质量返回结构。 */
+interface V1AirCurrent {
+  indexes?: V1AirIndex[];
+}
+
+/** 和风 v1 空气质量每日预报单日。 */
+interface V1AirDay {
+  forecastStartTime?: string;
+  indexes?: V1AirIndex[];
+}
+
+/** 和风 v1 空气质量每日预报返回结构。 */
+interface V1AirDaily {
+  days?: V1AirDay[];
+}
+
+/** 和风 v7 分钟级降水（临近预报）返回结构。 */
+interface V7Minutely {
+  code?: string;
+  summary?: string;
+  minutely?: { fxTime?: string; precip?: string; type?: string }[];
+}
+
+/** 和风 GeoAPI /geo/v2/city/lookup 返回结构（仅保留解析所需字段）。 */
+interface GeoLocation {
+  id: string;
+  name?: string;
+  lat?: string;
+  lon?: string;
+}
+interface GeoResponse {
+  code: string;
+  location?: GeoLocation[];
+}
+
+/** 天气意图关键词；命中即视为天气查询。避免误杀点歌，故不收录「歌/唱/播」。 */
+const WEATHER_PATTERN =
+  /(天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|雾霾|空气|空气质量|污染|aqi|AQI|天气怎么样|天气如何)/;
+
+/** 预报目标时段；null 表示实况查询。 */
+type ForecastTarget = 'today' | 'tomorrow' | 'dayAfter' | 'multi' | 'rainWhen';
+
+/** 空气质量查询时段；'now' 为实况查询。 */
+type AirTarget = 'now' | 'today' | 'tomorrow' | 'dayAfter' | 'multi';
+
+type SingleTarget = 'today' | 'tomorrow' | 'dayAfter';
+
+const TARGET_OFFSET: Record<SingleTarget, number> = {
+  today: 0,
+  tomorrow: 1,
+  dayAfter: 2,
+};
+
+const TARGET_LABEL: Record<SingleTarget, string> = {
+  today: '今天',
+  tomorrow: '明天',
+  dayAfter: '后天',
+};
+
+const MULTI_LABELS = ['今天', '明天', '后天'];
+
+/** 「什么时候 / 哪天 / 何时」类疑问词，用于识别何时下雨 / 雪的查询。 */
+const WHEN_WORD = /(什么时候|啥时候|哪天|哪一天|何时|哪会)/;
+/** 雨雪相关词。 */
+const PRECIP_WORD = /(下雨|下雪|雨|雪)/;
+
+/**
+ * 识别问句属于哪一类预报；不含预报时间词时返回 null（按实况处理）。
+ * 顺序：何时下雨/雪 → 后天 → 明天 → 今日 → 多日汇总。
+ */
+export function classifyForecast(text: string): ForecastTarget | null {
+  const t = text || '';
+  if (WHEN_WORD.test(t) && PRECIP_WORD.test(t)) return 'rainWhen';
+  if (/后天|大后天/.test(t)) return 'dayAfter';
+  if (/明天|明日/.test(t)) return 'tomorrow';
+  if (/今天(下午|晚上|白天)?|今晚|今夜/.test(t)) return 'today';
+  if (/未来|接下来|最近|这几天|几天|一周|三天/.test(t)) return 'multi';
+  return null;
+}
+
+/** 空气质量相关词（大小写不敏感匹配 AQI）。 */
+const AIR_WORD = /(空气质量|空气|雾霾|霾|污染|aqi)/i;
+
+/**
+ * 识别空气质量问句及其时段；非空气类问句返回 null。
+ * 无预报时间词时按实况（'now'）处理。
+ */
+export function classifyAir(text: string): AirTarget | null {
+  const t = text || '';
+  if (!AIR_WORD.test(t)) return null;
+  if (/后天|大后天/.test(t)) return 'dayAfter';
+  if (/明天|明日/.test(t)) return 'tomorrow';
+  if (/今天(下午|晚上|白天)?|今晚|今夜/.test(t)) return 'today';
+  if (/未来|接下来|最近|这几天|几天|一周|三天/.test(t)) return 'multi';
+  return 'now';
+}
+
+/** 短时临近词：分钟级降水只覆盖未来约两小时，区别于多日找雨。 */
+const MINUTE_WORD =
+  /(马上|立刻|临近|近两小时|接下来几分钟|几分钟后|一会儿|一会|几分钟|五分钟|15分钟|半小时后|现在会不会|什么时候停|雨什么时候停|什么时候雨停)/;
+const MINUTE_PRECIP = /(雨|降水|雪)/;
+
+/** 是否为临近（分钟级）降水查询：需同时含短时临近词与降水词。 */
+export function isMinuteQuery(text: string): boolean {
+  const t = text || '';
+  return MINUTE_WORD.test(t) && MINUTE_PRECIP.test(t);
+}
+
+/** 坐标：经度,纬度（十进制，可带空格）。 */
+const COORDS_RE = /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/;
+
+/** 识别地点输入类型：LocationID（纯数字）/ 经纬度 / 城市名。 */
+export function locationKind(raw: string): 'id' | 'coords' | 'geo' {
+  const t = (raw || '').trim();
+  if (/^\d+$/.test(t)) return 'id';
+  if (COORDS_RE.test(t)) return 'coords';
+  return 'geo';
+}
+
+/** v1 风向方位代码 → 中文风向。 */
+const COMPASS_CN: Record<string, string> = {
+  n: '北风',
+  nne: '东北偏北风',
+  ne: '东北风',
+  ene: '东北偏东风',
+  e: '东风',
+  ese: '东南偏东风',
+  se: '东南风',
+  sse: '东南偏南风',
+  s: '南风',
+  ssw: '西南偏南风',
+  sw: '西南风',
+  wsw: '西南偏西风',
+  w: '西风',
+  wnw: '西北偏西风',
+  nw: '西北风',
+  nnw: '西北偏北风',
+};
+
+function roundTemp(value: number | undefined): number {
+  return Math.round(Number(value));
+}
+
+/** 单日现象文本：优先白天，缺省取夜间。 */
+function dayText(day: V1Day): string {
+  return day.daytime?.condition?.text || day.nighttime?.condition?.text || '';
+}
+
+/** 单日风向风力文案。 */
+function dayWind(day: V1Day): string {
+  const w = day.daytime?.wind;
+  const cn = COMPASS_CN[w?.direction?.compass || ''] || '';
+  if (!cn || w?.scale === undefined) return '';
+  return `${cn}${w.scale}级风`;
+}
+
+/** 选取播报用空气质量指数：优先本地 AQI（非 qaqi），缺省取首条。 */
+function pickAirIndex(indexes?: V1AirIndex[]): V1AirIndex | undefined {
+  if (!indexes || !indexes.length) return undefined;
+  return indexes.find((i) => i.code !== 'qaqi') || indexes[0];
+}
+
+/** 拼装单日空气质量播报文案。 */
+function airLine(label: string, day: V1AirDay): string {
+  const idx = pickAirIndex(day.indexes);
+  if (!idx) return `${label}暂无空气质量数据。`;
+  const aqi = idx.aqiDisplay ? `AQI ${idx.aqiDisplay}` : '';
+  const poll = idx.primaryPollutant?.name ? `首要污染物${idx.primaryPollutant.name}` : '';
+  const head = idx.category ? `${label}空气质量${idx.category}` : `${label}空气质量`;
+  const mid = [aqi, poll].filter(Boolean).join('，');
+  return mid ? `${head}，${mid}。` : `${head}。`;
+}
+
+/** 判断问句是否在问「会不会下雨 / 下雪」；返回雨雪类型，非此类问句返回 null。 */
+function precipKind(text: string): 'rain' | 'snow' | null {
+  if (!/有雨|下雨|下雨吗|降水|下雪|降雪|会下雪|会下雨|有雪/.test(text)) return null;
+  return text.includes('雪') ? 'snow' : 'rain';
+}
+
+/** 单日降水类型集合（白天 + 夜间）。 */
+function precipTypes(day: V1Day): string[] {
+  const out: string[] = [];
+  if (day.daytime?.precipitation?.type) out.push(day.daytime.precipitation.type);
+  if (day.nighttime?.precipitation?.type) out.push(day.nighttime.precipitation.type);
+  return out;
+}
+
+/** 当日是否含雨 / 雪（综合降水类型与现象文本）。 */
+function dayHasPrecip(day: V1Day, kind: 'rain' | 'snow'): boolean {
+  const types = precipTypes(day);
+  const text = dayText(day);
+  if (kind === 'snow') return types.includes('snow') || text.includes('雪');
+  return (
+    types.some((t) => t === 'rain' || t === 'snow' || t === 'ice' || t === 'mixed') ||
+    text.includes('雨') ||
+    text.includes('雪')
+  );
+}
+
+/** 拼装单日播报文案。 */
+function dayLine(label: string, day: V1Day, kind: 'rain' | 'snow' | null): string {
+  const temp = `气温${roundTemp(day.temperatureMin?.value)}到${roundTemp(day.temperatureMax?.value)}摄氏度`;
+  const wind = dayWind(day);
+  const tail = [temp, wind].filter(Boolean).join('，');
+  const text = dayText(day);
+
+  if (kind === 'snow') {
+    return dayHasPrecip(day, 'snow')
+      ? `${label}有雪，${tail}。`
+      : `${label}没有雪，${text}，${temp}。`;
+  }
+  if (kind === 'rain') {
+    return dayHasPrecip(day, 'rain')
+      ? `${label}有${text}，${tail}。`
+      : `${label}没有雨，${text}，${temp}。`;
+  }
+  return `${label}，${text}，${tail}。`;
+}
+
+/** 「何时下雨/雪」：扫预报找第一个含雨/雪的天；预报期内都没有则明确告知。 */
+function buildRainWhenReply(items: V1Day[], kind: 'rain' | 'snow'): string {
+  const idx = items.findIndex((it) => dayHasPrecip(it, kind));
+  if (idx < 0) {
+    return kind === 'snow' ? '未来三天都没有雪。' : '未来三天都没有雨。';
+  }
+  const label = MULTI_LABELS[idx] ?? `第${idx + 1}天`;
+  const it = items[idx];
+  const temp = `气温${roundTemp(it.temperatureMin?.value)}到${roundTemp(it.temperatureMax?.value)}摄氏度`;
+  const precip = kind === 'snow' ? '有雪' : `有${dayText(it) || '雨'}`;
+  return `${label}${precip}，${temp}。`;
+}
+
+/** 拼装预报播报文案（纯函数，便于单测）。 */
+export function buildDailyReply(
+  items: V1Day[],
+  target: ForecastTarget,
+  rawText: string,
+): string {
+  if (!items || !items.length) throw new Error('empty daily payload');
+  const kind = precipKind(rawText);
+
+  if (target === 'rainWhen') {
+    return buildRainWhenReply(items, kind ?? 'rain');
+  }
+
+  if (target === 'multi') {
+    const lines = items.slice(0, MULTI_LABELS.length).map((item, i) =>
+      dayLine(MULTI_LABELS[i] ?? `第${i + 1}天`, item, kind),
+    );
+    return lines.join('');
+  }
+
+  const item = items[TARGET_OFFSET[target]];
+  if (!item) throw new Error('daily item not found');
+  return dayLine(TARGET_LABEL[target], item, kind);
+}
+
+export class WeatherService {
+  /** 地点 → 经纬度/城市名 的内存缓存，避免每次语音提问重复调用 GeoAPI。 */
+  private geoCache = new Map<string, { lat: string; lon: string; cityName: string }>();
+
+  constructor(
+    private config: ConfigManager,
+    private playback: PlaybackCoordinator,
+    private speech: SpeechService,
+  ) {}
+
+  /** 是否为天气查询（纯规则匹配，不读配置）。 */
+  matches(text: string): boolean {
+    return WEATHER_PATTERN.test(text || '');
+  }
+
+  /**
+   * 处理天气查询。
+   * @returns true 表示已由天气服务完成播报（或已接管）；false 表示未启用 / 未配置 /
+   *          无法接管，应交由后续分流（音乐匹配或 AI 兜底）。
+   */
+  async handle(
+    account: string,
+    device: string,
+    text: string,
+    current: () => boolean,
+  ): Promise<boolean> {
+    let cfg: WeatherConfig;
+    try {
+      cfg = (await this.config.getConfig()).weather;
+    } catch (error) {
+      songloft.log.warn(`[Weather] config_failed=${String(error)}`);
+      return false;
+    }
+    if (!cfg.enabled) return false;
+    // 至少需要一种认证凭据；未配置时不接管，交回 AI/原生流程。
+    if (!cfg.token.trim() && !cfg.api_key.trim()) {
+      songloft.log.warn('[Weather] enabled but no credential configured, skip');
+      return false;
+    }
+    if (!this.matches(text)) return false;
+
+    let reply: string;
+    try {
+      const airTarget = classifyAir(text);
+      if (airTarget) {
+        reply =
+          airTarget === 'now'
+            ? await this.buildAirNowReply(cfg, text)
+            : await this.buildAirDailyReply(cfg, airTarget, text);
+      } else if (isMinuteQuery(text)) {
+        reply = await this.buildMinuteReply(cfg, text);
+      } else {
+        const target = classifyForecast(text);
+        reply = target
+          ? await this.buildForecastReply(cfg, target, text)
+          : await this.buildNowReply(cfg, text);
+      }
+    } catch (error) {
+      songloft.log.warn(`[Weather] query_failed=${String(error)}`);
+      return false;
+    }
+    if (!current()) return false;
+
+    // 与 AI 对话同一套播报闭环：预留交互凭证 → 打断当前回答 → 分段 TTS → 恢复音乐。
+    let token: InteractionToken;
+    try {
+      token = this.playback.token(`weather:${Date.now()}`, account, device);
+      await this.playback.prepare(token);
+    } catch (error) {
+      songloft.log.warn(`[Weather] prepare_failed=${String(error)}`);
+      return false;
+    }
+    try {
+      await this.speech.speak(reply, token, current);
+    } catch (error) {
+      songloft.log.warn(`[Weather] speak_failed=${String(error)}`);
+    } finally {
+      await this.playback.finish(token, true);
+    }
+    return true;
+  }
+
+  /** 构造和风请求的 Host 与鉴权请求头。 */
+  private requestContext(cfg: WeatherConfig): { host: string; headers: Record<string, string> } {
+    let host = cfg.api_host.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(host)) host = 'https://' + host;
+
+    const headers: Record<string, string> = {};
+    if (cfg.token.trim()) {
+      // JWT 凭据：Authorization: Bearer <JWT>
+      headers['Authorization'] = `Bearer ${cfg.token.trim()}`;
+    } else if (cfg.api_key.trim()) {
+      // API KEY 凭据：X-QW-Api-Key 请求头（新版控制台 / 专属域名）
+      headers['X-QW-Api-Key'] = cfg.api_key.trim();
+    }
+    return { host, headers };
+  }
+
+  /** 调 GeoAPI 解析地点（城市名 / LocationID），返回经纬度与城市名。 */
+  private async lookupGeo(cfg: WeatherConfig, query: string): Promise<GeoLocation> {
+    const { host, headers } = this.requestContext(cfg);
+    const lang = encodeURIComponent(cfg.lang || 'zh');
+    const url = `${host}/geo/v2/city/lookup?location=${encodeURIComponent(query)}&range=cn&lang=${lang}`;
+    const data = await fetchJSON<GeoResponse>(url, { headers });
+    if (data.code !== '200' || !data.location || !data.location.length) {
+      throw new Error(`geo code=${data.code || 'unknown'}`);
+    }
+    return data.location[0];
+  }
+
+  /**
+   * 把配置里的地点解析为 v1 所需的经纬度（纬度,经度）与城市名。
+   * 坐标按旧约定「经度,纬度」输入，此处翻转成纬度,经度；ID / 城市名经 GeoAPI 取坐标。
+   */
+  private async resolveCoords(cfg: WeatherConfig): Promise<{ lat: string; lon: string; cityName: string }> {
+    const raw = cfg.location.trim();
+    if (!raw) throw new Error('empty location');
+    const kind = locationKind(raw);
+
+    if (kind === 'coords') {
+      const [lng, lat] = raw.split(',').map((s) => s.trim());
+      return { lat, lon: lng, cityName: '' };
+    }
+
+    const cacheKey = raw.toLowerCase();
+    const cached = this.geoCache.get(cacheKey);
+    if (cached) return cached;
+
+    const hit = await this.lookupGeo(cfg, raw);
+    if (!hit.lat || !hit.lon) throw new Error('geo missing coordinates');
+    const resolved = { lat: hit.lat, lon: hit.lon, cityName: hit.name || '' };
+    this.geoCache.set(cacheKey, resolved);
+    return resolved;
+  }
+
+  /**
+   * 用 GeoAPI 从整句语音里模糊识别城市；识别不到（400 No Such Location 或空结果）
+   * 返回 null，交由配置默认城市兜底。
+   */
+  private async lookupCityByText(
+    cfg: WeatherConfig,
+    text: string,
+  ): Promise<GeoLocation | null> {
+    const query = (text || '').trim();
+    if (!query) return null;
+    try {
+      return await this.lookupGeo(cfg, query);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 解析本次提问的实际地点：问句里提到城市就查该城市，未提到则回退配置默认城市。
+   * 返回 v1 路径所需的纬度、经度，cityName 用于播报前缀（默认城市为空）。
+   */
+  private async resolveRequestLocation(
+    cfg: WeatherConfig,
+    text: string,
+  ): Promise<{ lat: string; lon: string; cityName: string }> {
+    const city = await this.lookupCityByText(cfg, text);
+    if (city && city.lat && city.lon) {
+      return { lat: city.lat, lon: city.lon, cityName: city.name || '' };
+    }
+    return this.resolveCoords(cfg);
+  }
+
+  /** 调用和风 v1 实况接口并拼装播报文案。 */
+  private async buildNowReply(cfg: WeatherConfig, text: string): Promise<string> {
+    const { host, headers } = this.requestContext(cfg);
+    const { lat, lon, cityName } = await this.resolveRequestLocation(cfg, text);
+    const lang = encodeURIComponent(cfg.lang || 'zh');
+    const url = `${host}/weather/v1/current/${lat}/${lon}?lang=${lang}`;
+
+    const n = await fetchJSON<V1Current>(url, { headers });
+    const parts: string[] = [];
+    if (n.condition?.text) parts.push(`现在${n.condition.text}`);
+    if (n.temperature?.value !== undefined) parts.push(`气温${roundTemp(n.temperature.value)}摄氏度`);
+    if (n.feelsLike?.value !== undefined) parts.push(`体感${roundTemp(n.feelsLike.value)}度`);
+    const windCn = COMPASS_CN[n.wind?.direction?.compass || ''] || '';
+    if (windCn && n.wind?.scale !== undefined) parts.push(`${windCn}${n.wind.scale}级风`);
+    if (typeof n.humidity === 'number') parts.push(`相对湿度${Math.round(n.humidity * 100)}%`);
+    if (!parts.length) throw new Error('empty weather payload');
+
+    const reply = parts.join('，') + '。';
+    return cityName ? `${cityName}，${reply}` : reply;
+  }
+
+  /** 调用和风 v1 每日预报接口并拼装播报文案。 */
+  private async buildForecastReply(
+    cfg: WeatherConfig,
+    target: ForecastTarget,
+    rawText: string,
+  ): Promise<string> {
+    const { host, headers } = this.requestContext(cfg);
+    const { lat, lon, cityName } = await this.resolveRequestLocation(cfg, rawText);
+    const lang = encodeURIComponent(cfg.lang || 'zh');
+    const url = `${host}/weather/v1/daily/${lat}/${lon}?days=3&lang=${lang}`;
+
+    const data = await fetchJSON<V1Daily>(url, { headers });
+    if (!data.days || !data.days.length) throw new Error('empty daily payload');
+    const reply = buildDailyReply(data.days, target, rawText);
+    return cityName ? `${cityName}，${reply}` : reply;
+  }
+
+  /** 调用和风 v1 实时空气质量接口并拼装播报文案。 */
+  private async buildAirNowReply(cfg: WeatherConfig, text: string): Promise<string> {
+    const { host, headers } = this.requestContext(cfg);
+    const { lat, lon, cityName } = await this.resolveRequestLocation(cfg, text);
+    const lang = encodeURIComponent(cfg.lang || 'zh');
+    const url = `${host}/airquality/v1/current/${lat}/${lon}?lang=${lang}`;
+
+    const n = await fetchJSON<V1AirCurrent>(url, { headers });
+    const idx = pickAirIndex(n.indexes);
+    if (!idx) throw new Error('empty air payload');
+
+    const aqi = idx.aqiDisplay ? `AQI ${idx.aqiDisplay}` : '';
+    const poll = idx.primaryPollutant?.name ? `首要污染物${idx.primaryPollutant.name}` : '';
+    const head = idx.category ? `现在空气质量${idx.category}` : '现在空气质量';
+    const mid = [aqi, poll].filter(Boolean).join('，');
+    const reply = mid ? `${head}，${mid}。` : `${head}。`;
+    return cityName ? `${cityName}，${reply}` : reply;
+  }
+
+  /** 调用和风 v1 空气质量每日预报接口并拼装播报文案。 */
+  private async buildAirDailyReply(
+    cfg: WeatherConfig,
+    target: AirTarget,
+    rawText: string,
+  ): Promise<string> {
+    const { host, headers } = this.requestContext(cfg);
+    const { lat, lon, cityName } = await this.resolveRequestLocation(cfg, rawText);
+    const lang = encodeURIComponent(cfg.lang || 'zh');
+    const url = `${host}/airquality/v1/daily/${lat}/${lon}?lang=${lang}`;
+
+    const data = await fetchJSON<V1AirDaily>(url, { headers });
+    if (!data.days || !data.days.length) throw new Error('empty air daily payload');
+
+    let reply: string;
+    if (target === 'multi') {
+      reply = data.days
+        .slice(0, MULTI_LABELS.length)
+        .map((d, i) => airLine(MULTI_LABELS[i] ?? `第${i + 1}天`, d))
+        .join('');
+    } else {
+      const off = TARGET_OFFSET[target as SingleTarget];
+      const item = data.days[off];
+      if (!item) throw new Error('air daily item not found');
+      reply = airLine(TARGET_LABEL[target as SingleTarget], item);
+    }
+    return cityName ? `${cityName}，${reply}` : reply;
+  }
+
+  /** 调用和风 v7 分钟级降水（临近预报）接口并拼装播报文案。 */
+  private async buildMinuteReply(cfg: WeatherConfig, text: string): Promise<string> {
+    const { host, headers } = this.requestContext(cfg);
+    const { lat, lon, cityName } = await this.resolveRequestLocation(cfg, text);
+    const lang = encodeURIComponent(cfg.lang || 'zh');
+    // v7 分钟级降水：location 为「经度,纬度」query 参数；鉴权复用现有凭据。
+    const loc = encodeURIComponent(`${lon},${lat}`);
+    const url = `${host}/v7/minutely/5m?location=${loc}&lang=${lang}`;
+
+    const data = await fetchJSON<V7Minutely>(url, { headers });
+    if (data.code && data.code !== '200') throw new Error(`minutely code=${data.code}`);
+
+    let reply = data.summary || '';
+    if (!reply) {
+      const first = (data.minutely || []).find((m) => Number(m.precip) > 0);
+      reply = first
+        ? `${first.fxTime}前后有${first.type === 'snow' ? '雪' : '雨'}`
+        : '未来两小时无降水。';
+    }
+    return cityName ? `${cityName}，${reply}` : reply;
+  }
+}

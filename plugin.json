@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
+  "name": "智能音箱",
+  "version": "2026.12.10.9",
+  "description": "通过 MIoT 协议把歌曲投放到智能音箱设备，并在插件内集成和风天气语音查询（实况 / 预报 / 空气质量 / 临近降水）。",
+  "author": "Songloft Team",
+  "homepage": "https://github.com/songloft-org/songloft-plugin-miot",
+  "license": "Apache-2.0",
+  "icon": "icon.svg",
+  "entryPath": "miot",
+  "main": "main.js",
+  "minHostVersion": "2.9.5",
+  "renderEngine": "lynx",
+  "permissions": [
+    "storage",
+    "songs.read",
+    "songs.write",
+    "playlists.read",
+    "playlists.write",
+    "inter-plugin",
+    "command",
+    "net",
+    "websocket"
+  ],
+  "publicPaths": [
+    "/dlna"
+  ],
+  "staticHash": false
+}
