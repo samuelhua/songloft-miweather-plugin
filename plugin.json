@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
   "name": "和风天气",
-  "version": "2026.12.10.13",
+  "version": "2026.12.10.14",
   "description": "和风天气语音查询插件：实况 / 3 天预报 / 空气质量 / 临近降水，命中天气口令时直接查询并在智能音箱上播报。",
   "author": "samuelhua",
   "homepage": "https://github.com/samuelhua/songloft-miweather-plugin",
@@ -26,9 +26,9 @@
     "/dlna"
   ],
   "updateUrl": "",
-  "download_url": "https://github.com/samuelhua/songloft-miweather-plugin/releases/download/v2026.12.10.13/miot-weather.jsplugin.zip",
-  "entryHash": "21989fcf9e8c33f0bdea0b64006dfce4c71c2613d841a29f5bb5978098446afb",
-  "zipHash": "cca1c71d1e5461c4a46d8e1e923706e3ed1d2caf10dc788c1366f4a97ebd072e",
+  "download_url": "https://github.com/samuelhua/songloft-miweather-plugin/releases/download/v2026.12.10.14/miot-weather.jsplugin.zip",
+  "entryHash": "60ad1f83f9a0f54568b3c068f4f2e9aeb0e72988b2508447da9bdc12a620ff17",
+  "zipHash": "8378a818366612eea5e2d665bdd170f4bd7e83a15db5b34729f81d7e683e8879",
   "staticHash": false,
-  "releaseSource": "bf2a48d1256b3953f272a747c10b2b934f5f3a6e"
+  "releaseSource": "0ce396bde3e93b16ecf9b711e8a82321166c5cec"
 }
