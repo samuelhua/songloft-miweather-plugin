@@ -1,6 +1,6 @@
 {
   "name": "miot-weather",
-  "version": "2026.12.10.11",
+  "version": "2026.12.10.12",
   "description": "和风天气语音查询插件：实况 / 3 天预报 / 空气质量 / 临近降水，命中天气口令时直接查询并在智能音箱上播报。",
   "private": true,
   "scripts": {
