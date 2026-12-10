@@ -29,5 +29,6 @@
   "download_url": "https://github.com/samuelhua/songloft-miweather-plugin/releases/download/v2026.12.10.10/miot-weather.jsplugin.zip",
   "entryHash": "7bc718532d2c5e926d20b1d2234872d6be9d93b5fe033e93985c341c75b6b51a",
   "zipHash": "92a8e448c1d9a7bf48bab31600381d84e2d8c3f6811b99e01616ef55176b262d",
-  "staticHash": false
+  "staticHash": false,
+  "releaseSource": "3879ed0ceb04399a26b3c0a4ed73ef222e0cbeaf"
 }
