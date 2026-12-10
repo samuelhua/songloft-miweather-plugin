@@ -92,8 +92,8 @@ const WEATHER_PATTERN =
 const LOCATION_STRIP: RegExp[] = [
   // 时间 / 时段
   /今天|明天|明日|后天|大后天|今晚|今夜|下午|晚上|白天|未来|接下来|最近|这几天|几天|一周|三天|什么时候|啥时候|哪天|哪一天|何时|现在|马上|立刻|一会儿|一会|几分钟|五分钟|半小时|短时/g,
-  // 天气意图与疑问
-  /天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|空气|空气质量|污染|aqi|怎么样|如何|会不会|多少/gi,
+  // 天气意图与疑问（「空气质量」整体前置，避免先切「空气」残留「质量」）
+  /天气|气温|温度|几度|多少度|摄氏度|冷不冷|热不热|下雨|雨量|降水|有雨|下雪|降雪|有雪|晴天|阴天|多云|刮风|风力|风向|风级|几级风|级风|几级|湿度|雾霾|空气质量|空气|质量|污染|aqi|怎么样|如何|会不会|多少/gi,
   // 语气助词 / 连接词 / 助动词
   /吗|呢|啊|呀|吧|的|了|是|在|有|和|跟|与|请问|一下|不|会|下|能/g,
 ];
@@ -272,6 +272,17 @@ function dayHasPrecip(day: V1Day, kind: 'rain' | 'snow'): boolean {
   );
 }
 
+/** 取命中降水时段的现象文本；现象文本不含雨雪词（昼夜不一致 / 类型命中）时回退笼统雨雪词，避免拼出「有阴」这类无意义文案。 */
+function precipLabel(day: V1Day, kind: 'rain' | 'snow'): string {
+  const dayText = day.daytime?.condition?.text || '';
+  const nightText = day.nighttime?.condition?.text || '';
+  const hitText = (txt: string): boolean =>
+    kind === 'snow' ? txt.includes('雪') : txt.includes('雨') || txt.includes('雪');
+  if (hitText(dayText)) return dayText;
+  if (hitText(nightText)) return nightText;
+  return kind === 'snow' ? '雪' : '雨';
+}
+
 /** 拼装单日播报文案。 */
 function dayLine(label: string, day: V1Day, kind: 'rain' | 'snow' | null): string {
   const temp = `气温${roundTemp(day.temperatureMin?.value)}到${roundTemp(day.temperatureMax?.value)}摄氏度`;
@@ -281,12 +292,12 @@ function dayLine(label: string, day: V1Day, kind: 'rain' | 'snow' | null): strin
 
   if (kind === 'snow') {
     return dayHasPrecip(day, 'snow')
-      ? `${label}有雪，${tail}。`
+      ? `${label}有${precipLabel(day, 'snow')}，${tail}。`
       : `${label}没有雪，${text}，${temp}。`;
   }
   if (kind === 'rain') {
     return dayHasPrecip(day, 'rain')
-      ? `${label}有${text}，${tail}。`
+      ? `${label}有${precipLabel(day, 'rain')}，${tail}。`
       : `${label}没有雨，${text}，${temp}。`;
   }
   return `${label}，${text}，${tail}。`;
@@ -301,7 +312,7 @@ function buildRainWhenReply(items: V1Day[], kind: 'rain' | 'snow'): string {
   const label = MULTI_LABELS[idx] ?? `第${idx + 1}天`;
   const it = items[idx];
   const temp = `气温${roundTemp(it.temperatureMin?.value)}到${roundTemp(it.temperatureMax?.value)}摄氏度`;
-  const precip = kind === 'snow' ? '有雪' : `有${dayText(it) || '雨'}`;
+  const precip = `有${precipLabel(it, kind)}`;
   return `${label}${precip}，${temp}。`;
 }
 
@@ -357,12 +368,14 @@ export class WeatherService {
     current: () => boolean,
   ): Promise<boolean> {
     let cfg: WeatherConfig;
+    const configStartedAt = Date.now();
     try {
       cfg = (await this.config.getConfig()).weather;
     } catch (error) {
       songloft.log.warn(`[Weather] config_failed=${String(error)}`);
       return false;
     }
+    songloft.log.info(`[Weather] config_ms=${Date.now() - configStartedAt}`);
     if (!cfg.enabled) return false;
     // 至少需要一种认证凭据；未配置时不接管，交回 AI/原生流程。
     if (!cfg.token.trim() && !cfg.api_key.trim()) {
@@ -537,7 +550,9 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/weather/v1/current/${lat}/${lon}?lang=${lang}`;
 
+    const apiStarted = Date.now();
     const n = await fetchJSON<V1Current>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
+    const apiMs = Date.now() - apiStarted;
     const parts: string[] = [];
     if (n.condition?.text) parts.push(`现在${n.condition.text}`);
     if (n.temperature?.value !== undefined) parts.push(`气温${roundTemp(n.temperature.value)}摄氏度`);
@@ -549,7 +564,7 @@ export class WeatherService {
 
     const reply = parts.join('，') + '。';
     const spoken = cityName ? `${cityName}，${reply}` : reply;
-    songloft.log.info(`[Weather] endpoint=current city=${cityName || '默认'} reply=${spoken}`);
+    songloft.log.info(`[Weather] endpoint=current city=${cityName || '默认'} api=${apiMs} reply=${spoken}`);
     return spoken;
   }
 
@@ -564,11 +579,13 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/weather/v1/daily/${lat}/${lon}?days=3&lang=${lang}`;
 
+    const apiStarted = Date.now();
     const data = await fetchJSON<V1Daily>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
+    const apiMs = Date.now() - apiStarted;
     if (!data.days || !data.days.length) throw new Error('empty daily payload');
     const reply = buildDailyReply(data.days, target, rawText);
     const spoken = cityName ? `${cityName}，${reply}` : reply;
-    songloft.log.info(`[Weather] endpoint=daily target=${target} city=${cityName || '默认'} reply=${spoken}`);
+    songloft.log.info(`[Weather] endpoint=daily target=${target} city=${cityName || '默认'} api=${apiMs} reply=${spoken}`);
     return spoken;
   }
 
@@ -579,7 +596,9 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/airquality/v1/current/${lat}/${lon}?lang=${lang}`;
 
+    const apiStarted = Date.now();
     const n = await fetchJSON<V1AirCurrent>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
+    const apiMs = Date.now() - apiStarted;
     const idx = pickAirIndex(n.indexes);
     if (!idx) throw new Error('empty air payload');
 
@@ -589,7 +608,7 @@ export class WeatherService {
     const mid = [aqi, poll].filter(Boolean).join('，');
     const reply = mid ? `${head}，${mid}。` : `${head}。`;
     const spoken = cityName ? `${cityName}，${reply}` : reply;
-    songloft.log.info(`[Weather] endpoint=airCurrent city=${cityName || '默认'} reply=${spoken}`);
+    songloft.log.info(`[Weather] endpoint=airCurrent city=${cityName || '默认'} api=${apiMs} reply=${spoken}`);
     return spoken;
   }
 
@@ -604,7 +623,9 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/airquality/v1/daily/${lat}/${lon}?lang=${lang}`;
 
+    const apiStarted = Date.now();
     const data = await fetchJSON<V1AirDaily>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
+    const apiMs = Date.now() - apiStarted;
     if (!data.days || !data.days.length) throw new Error('empty air daily payload');
 
     let reply: string;
@@ -620,7 +641,7 @@ export class WeatherService {
       reply = airLine(TARGET_LABEL[target as SingleTarget], item);
     }
     const spoken = cityName ? `${cityName}，${reply}` : reply;
-    songloft.log.info(`[Weather] endpoint=airDaily target=${target} city=${cityName || '默认'} reply=${spoken}`);
+    songloft.log.info(`[Weather] endpoint=airDaily target=${target} city=${cityName || '默认'} api=${apiMs} reply=${spoken}`);
     return spoken;
   }
 
@@ -633,7 +654,9 @@ export class WeatherService {
     const loc = encodeURIComponent(`${lon},${lat}`);
     const url = `${host}/v7/minutely/5m?location=${loc}&lang=${lang}`;
 
+    const apiStarted = Date.now();
     const data = await fetchJSON<V7Minutely>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
+    const apiMs = Date.now() - apiStarted;
     if (data.code && data.code !== '200') throw new Error(`minutely code=${data.code}`);
 
     let reply = data.summary || '';
@@ -644,7 +667,7 @@ export class WeatherService {
         : '未来两小时无降水。';
     }
     const spoken = cityName ? `${cityName}，${reply}` : reply;
-    songloft.log.info(`[Weather] endpoint=minute city=${cityName || '默认'} reply=${spoken}`);
+    songloft.log.info(`[Weather] endpoint=minute city=${cityName || '默认'} api=${apiMs} reply=${spoken}`);
     return spoken;
   }
 }

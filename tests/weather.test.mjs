@@ -134,7 +134,7 @@ test('buildDailyReply: 问下雪且当日有雪', () => {
   };
   const items = [DAY(0), DAY(1, snowDay), DAY(2)];
   const reply = buildDailyReply(items, 'tomorrow', '明天会下雪吗');
-  assert.match(reply, /^明天有雪，气温1到10摄氏度，西北风5级风。$/);
+  assert.match(reply, /^明天有小雪，气温1到10摄氏度，西北风5级风。$/);
 });
 
 test('buildDailyReply: 多日逐日播报', () => {
@@ -155,6 +155,18 @@ test('buildDailyReply: 何时下雨，预报期内无雨', () => {
   const items = [DAY(0), DAY(1), DAY(2)];
   const reply = buildDailyReply(items, 'rainWhen', '什么时候下雨');
   assert.equal(reply, '未来三天都没有雨。');
+});
+
+test('buildDailyReply: 何时下雨，昼夜不一致时取夜间降水现象，不报「有阴」', () => {
+  const dayAfter = {
+    temperatureMax: { value: 11 },
+    temperatureMin: { value: 5 },
+    daytime: { condition: { text: '阴' }, wind: { direction: { compass: 'nw' }, scale: 5 }, precipitation: { type: 'none' } },
+    nighttime: { condition: { text: '小雨' }, precipitation: { type: 'rain' } },
+  };
+  const items = [DAY(0), DAY(1), dayAfter];
+  const reply = buildDailyReply(items, 'rainWhen', '最近哪天有雨啊');
+  assert.match(reply, /^后天有小雨，气温5到11摄氏度。$/);
 });
 
 test('buildDailyReply: 何时下雪，预报期内无雪', () => {
@@ -207,6 +219,10 @@ test('extractLocationQuery: 剥离天气/时间/语气词，抽出城市候选',
   // 「下不下 / 会不会」类助动词残留需剥净，不应误留「下不」等城市候选
   assert.equal(extractLocationQuery('未来三天下不下雨'), null);
   assert.equal(extractLocationQuery('未来几天会不会下雨'), null);
+  // 空气问句不残留「质量」等意图词，未提到地点时返回 null
+  assert.equal(extractLocationQuery('今天空气质量怎么样'), null);
+  assert.equal(extractLocationQuery('空气质量怎么样'), null);
+  assert.equal(extractLocationQuery('南通未来几天空气质量怎么样'), '南通');
 });
 
 test('lookupCityByText: 命中城市返回坐标；无地点问句不调 GeoAPI', async () => {
