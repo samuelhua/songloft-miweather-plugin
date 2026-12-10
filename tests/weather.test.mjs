@@ -287,3 +287,66 @@ test('buildMinuteReply: 播报临近降水 summary', async () => {
   const reply = await svc.buildMinuteReply(SAMPLE_CFG, '马上会不会下雨');
   assert.equal(reply, '启东，未来两小时无降水');
 });
+
+// ===== handle 全流程：打断前置与失败回滚 =====
+
+function makeHandleService() {
+  const events = [];
+  const cfg = { ...SAMPLE_CFG, enabled: true, timeout: 8 };
+  const config = { getConfig: async () => ({ weather: cfg }) };
+  const playback = {
+    token(id, account, device) {
+      return { id, account, device, active: true, members: [], order: 0, isCurrent: () => true };
+    },
+    async prepare() { events.push('prepare'); },
+    async finish(_token, restore) { events.push(`finish:${restore}`); },
+  };
+  const speech = { async speak() { events.push('speak'); return 'completed'; } };
+  const svc = new WeatherService(config, playback, speech);
+  return { svc, events };
+}
+
+test('handle: 打断前置，prepare 先于天气查询，再播报与恢复', async () => {
+  const { svc, events } = makeHandleService();
+  const originalFetch = httpStub.fetchJSON;
+  httpStub.fetchJSON = async (url) => {
+    events.push('http');
+    return originalFetch(url);
+  };
+  try {
+    const ok = await svc.handle('acc', 'dev', '空气质量怎么样', () => true);
+    assert.equal(ok, true);
+    const prepareIdx = events.indexOf('prepare');
+    const httpIdx = events.indexOf('http');
+    const speakIdx = events.indexOf('speak');
+    const finishIdx = events.indexOf('finish:true');
+    assert.ok(prepareIdx >= 0, 'prepare 已执行');
+    assert.ok(httpIdx > prepareIdx, '天气查询在打断之后发出');
+    assert.ok(speakIdx > httpIdx, '播报在查询之后');
+    assert.ok(finishIdx > speakIdx, '凭证在播报后释放');
+  } finally {
+    httpStub.fetchJSON = originalFetch;
+  }
+});
+
+test('handle: 天气查询失败时释放凭证、不恢复音乐、不播报', async () => {
+  const { svc, events } = makeHandleService();
+  const originalFetch = httpStub.fetchJSON;
+  httpStub.fetchJSON = async () => { throw new Error('HTTP 500'); };
+  try {
+    const ok = await svc.handle('acc', 'dev', '今天天气怎么样', () => true);
+    assert.equal(ok, false);
+    assert.ok(events.includes('finish:false'), '失败路径释放凭证且不恢复音乐');
+    assert.ok(!events.includes('speak'), '未进入播报');
+  } finally {
+    httpStub.fetchJSON = originalFetch;
+  }
+});
+
+test('handle: 未配置凭据时不接管', async () => {
+  const cfg = { ...SAMPLE_CFG, enabled: true, api_key: '', token: '' };
+  const config = { getConfig: async () => ({ weather: cfg }) };
+  const svc = new WeatherService(config, {}, {});
+  const ok = await svc.handle('acc', 'dev', '今天天气怎么样', () => true);
+  assert.equal(ok, false);
+});

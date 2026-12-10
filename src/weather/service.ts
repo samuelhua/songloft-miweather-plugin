@@ -371,6 +371,20 @@ export class WeatherService {
     }
     if (!this.matches(text)) return false;
 
+    // 先预留凭证并打断当前原生回答：打断指令在查询窗口开始时就发出，避免原回答
+    // 已播完、晚到的 stop 来不及生效。查询失败 / 版本失效时再释放凭证、不恢复音乐。
+    let token: InteractionToken;
+    const prepareStartedAt = Date.now();
+    try {
+      token = this.playback.token(`weather:${Date.now()}`, account, device);
+      await this.playback.prepare(token);
+      songloft.log.info(`[WeatherResume] prepare_done_ms=${Date.now() - prepareStartedAt}`);
+    } catch (error) {
+      songloft.log.warn(`[Weather] prepare_failed=${String(error)}`);
+      return false;
+    }
+
+    // 再查和风；失败或被更新消息作废时回滚凭证。
     let reply: string;
     const queryStartedAt = Date.now();
     try {
@@ -390,22 +404,16 @@ export class WeatherService {
       }
     } catch (error) {
       songloft.log.warn(`[Weather] query_failed=${String(error)}`);
+      await this.safeFinish(token, false);
       return false;
     }
     songloft.log.info(`[WeatherResume] query_done_ms=${Date.now() - queryStartedAt}`);
-    if (!current()) return false;
-
-    // 与 AI 对话同一套播报闭环：预留交互凭证 → 打断当前回答 → 分段 TTS → 恢复音乐。
-    let token: InteractionToken;
-    const startedAt = Date.now();
-    try {
-      token = this.playback.token(`weather:${Date.now()}`, account, device);
-      await this.playback.prepare(token);
-      songloft.log.info(`[WeatherResume] prepare_done_ms=${Date.now() - startedAt}`);
-    } catch (error) {
-      songloft.log.warn(`[Weather] prepare_failed=${String(error)}`);
+    if (!current()) {
+      await this.safeFinish(token, false);
       return false;
     }
+
+    // 与 AI 对话同一套播报闭环：分段 TTS → 恢复音乐。
     const speakStartedAt = Date.now();
     let speakResult: SpeechResult = 'unknown';
     try {
@@ -415,10 +423,19 @@ export class WeatherService {
     } finally {
       songloft.log.info(`[WeatherResume] speak_done_ms=${Date.now() - speakStartedAt} result=${speakResult}`);
       const finishStartedAt = Date.now();
-      await this.playback.finish(token, true);
-      songloft.log.info(`[WeatherResume] finish_done_ms=${Date.now() - finishStartedAt} total_ms=${Date.now() - startedAt}`);
+      await this.safeFinish(token, true);
+      songloft.log.info(`[WeatherResume] finish_done_ms=${Date.now() - finishStartedAt} total_ms=${Date.now() - prepareStartedAt}`);
     }
     return true;
+  }
+
+  /** 释放交互凭证；finish 自身抛错时只告警，避免打断闭环被异常卡住。 */
+  private async safeFinish(token: InteractionToken, restore: boolean): Promise<void> {
+    try {
+      await this.playback.finish(token, restore);
+    } catch (error) {
+      songloft.log.warn(`[Weather] finish_failed=${String(error)}`);
+    }
   }
 
   /** 构造和风请求的 Host 与鉴权请求头。 */
@@ -437,12 +454,19 @@ export class WeatherService {
     return { host, headers };
   }
 
+  /** 单次天气请求超时（毫秒），取自配置 timeout（秒）。 */
+  private timeoutMs(cfg: WeatherConfig): number {
+    return Math.max(3, Math.min(30, cfg.timeout || 8)) * 1000;
+  }
+
   /** 调 GeoAPI 解析地点（城市名 / LocationID），返回经纬度与城市名。 */
   private async lookupGeo(cfg: WeatherConfig, query: string): Promise<GeoLocation> {
     const { host, headers } = this.requestContext(cfg);
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/geo/v2/city/lookup?location=${encodeURIComponent(query)}&range=cn&lang=${lang}`;
-    const data = await fetchJSON<GeoResponse>(url, { headers });
+    const started = Date.now();
+    const data = await fetchJSON<GeoResponse>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
+    songloft.log.info(`[Weather] geo_ms=${Date.now() - started} city=${query}`);
     if (data.code !== '200' || !data.location || !data.location.length) {
       throw new Error(`geo code=${data.code || 'unknown'}`);
     }
@@ -513,7 +537,7 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/weather/v1/current/${lat}/${lon}?lang=${lang}`;
 
-    const n = await fetchJSON<V1Current>(url, { headers });
+    const n = await fetchJSON<V1Current>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
     const parts: string[] = [];
     if (n.condition?.text) parts.push(`现在${n.condition.text}`);
     if (n.temperature?.value !== undefined) parts.push(`气温${roundTemp(n.temperature.value)}摄氏度`);
@@ -540,7 +564,7 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/weather/v1/daily/${lat}/${lon}?days=3&lang=${lang}`;
 
-    const data = await fetchJSON<V1Daily>(url, { headers });
+    const data = await fetchJSON<V1Daily>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
     if (!data.days || !data.days.length) throw new Error('empty daily payload');
     const reply = buildDailyReply(data.days, target, rawText);
     const spoken = cityName ? `${cityName}，${reply}` : reply;
@@ -555,7 +579,7 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/airquality/v1/current/${lat}/${lon}?lang=${lang}`;
 
-    const n = await fetchJSON<V1AirCurrent>(url, { headers });
+    const n = await fetchJSON<V1AirCurrent>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
     const idx = pickAirIndex(n.indexes);
     if (!idx) throw new Error('empty air payload');
 
@@ -580,7 +604,7 @@ export class WeatherService {
     const lang = encodeURIComponent(cfg.lang || 'zh');
     const url = `${host}/airquality/v1/daily/${lat}/${lon}?lang=${lang}`;
 
-    const data = await fetchJSON<V1AirDaily>(url, { headers });
+    const data = await fetchJSON<V1AirDaily>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
     if (!data.days || !data.days.length) throw new Error('empty air daily payload');
 
     let reply: string;
@@ -609,7 +633,7 @@ export class WeatherService {
     const loc = encodeURIComponent(`${lon},${lat}`);
     const url = `${host}/v7/minutely/5m?location=${loc}&lang=${lang}`;
 
-    const data = await fetchJSON<V7Minutely>(url, { headers });
+    const data = await fetchJSON<V7Minutely>(url, { headers, timeoutMs: this.timeoutMs(cfg) });
     if (data.code && data.code !== '200') throw new Error(`minutely code=${data.code}`);
 
     let reply = data.summary || '';

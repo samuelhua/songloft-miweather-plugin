@@ -18,6 +18,8 @@ export interface FetchOptions {
   headers?: Record<string, string>;
   body?: string;
   redirect?: 'follow' | 'manual';
+  /** 单次请求超时（毫秒）。经 X-Fetch-Timeout-Ms 头交由后端 fetch 截断，JS 侧再 Promise.race 兜底；沙盒无 AbortController，底层请求无法真正取消，但调用方会快速失败。 */
+  timeoutMs?: number;
 }
 
 type HeaderValue = string | string[];
@@ -203,16 +205,36 @@ export async function fetchJSON<T = unknown>(url: string, options: FetchOptions 
   if (options.body && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  const response = await httpFetch(url, {
+  const timeoutMs = options.timeoutMs;
+  if (timeoutMs !== undefined && timeoutMs > 0) {
+    headers['X-Fetch-Timeout-Ms'] = String(Math.round(timeoutMs));
+  }
+
+  const request = httpFetch(url, {
     method: options.method || 'GET',
     headers,
     body: options.body,
+  }).then(response => {
+    if (!response.ok) {
+      const text = response.text();
+      throw new Error(`HTTP ${response.status}: ${text}`);
+    }
+    return JSON.parse(response.text()) as T;
   });
-  if (!response.ok) {
-    const text = response.text();
-    throw new Error(`HTTP ${response.status}: ${text}`);
+
+  if (timeoutMs === undefined || timeoutMs <= 0) return request;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`request timeout after ${Math.round(timeoutMs)}ms`)),
+      Math.round(timeoutMs),
+    );
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
-  return JSON.parse(response.text()) as T;
 }
 
 // ===== 宿主 API 调用 =====
